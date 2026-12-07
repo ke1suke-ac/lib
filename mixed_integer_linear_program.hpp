@@ -471,8 +471,6 @@ public:
     }
     // 期限内で求解または再開する 最悪は整数域の組合せに指数的、1ピボットO(mn)
     Result solve(Options opt={}) { return solve_impl(opt, nullptr); }
-    // 指定URBGを消費せず決定的に求解する 最悪指数時間、1ピボットO(mn)
-    template<std::uniform_random_bit_generator G> Result solve(Options opt, G&) { return solve(opt); }
     // 一部の整数を固定した局所問題を解く O(n+k+行数+非ゼロ数)+LP作業表の複製・求解時間
     template<class R=std::initializer_list<Fix>> Result solve_fixed(const R& fixes, Options opt={}) {
         const auto end=LP::deadline(opt);
@@ -527,9 +525,6 @@ public:
         if (out.feasible) offer_solution(out.feasible->x);
         return out;
     }
-    // 決定的な局所求解をユーザー指定URBGとともに呼ぶ O(n+k+行数+非ゼロ数)+LP作業表の複製・求解時間
-    template<class R=std::initializer_list<Fix>, std::uniform_random_bit_generator G>
-    Result solve_fixed(const R& fixes, Options opt, G&) { return solve_fixed(fixes,opt); }
     // 指定した離散変数と全連続変数を中心から再最適化する O(n+k+行数+非ゼロ数)+LP作業表の複製・求解時間
     template<class R=std::initializer_list<int>> Result solve_near(std::span<const double> center, const R& free_ids, Options opt={}) {
         const auto end=LP::deadline(opt);
@@ -544,9 +539,6 @@ public:
         }
         return solve_fixed(fixes,{.deadline=end,.want_bound=opt.want_bound});
     }
-    // 決定的な近傍求解をユーザー指定URBGとともに呼ぶ O(n+k+行数+非ゼロ数)+LP作業表の複製・求解時間
-    template<class R=std::initializer_list<int>, std::uniform_random_bit_generator G>
-    Result solve_near(std::span<const double> center,const R& ids,Options opt,G&) { return solve_near(center,ids,opt); }
 };
 } // namespace mixed_integer_linear_programming
 
@@ -739,15 +731,14 @@ void scenarios() {
     auto fixed=p.solve_fixed({{open,1},{count,2}}, {.want_bound=true});
     expect(fixed,18.5);
     check(fixed.objective_bound && *fixed.objective_bound<=18.5,"固定問題の下界");
-    std::mt19937 rng(81); auto initial=rng;
-    expect(p.solve_near(std::array{1.,3.,-100.,-100.},{count},{},rng),18.5);
-    expect(p.solve_fixed({{open,0},{open,0}}, {},rng),32.5);
+    expect(p.solve_near(std::array{1.,3.,-100.,-100.},{count}),18.5);
+    expect(p.solve_fixed({{open,0},{open,0}}),32.5);
     check(!p.solve_fixed({{open,0}}, {.time_limit_us=0}).feasible,"局所域にない解の排除");
     check(p.solve_fixed({{count,4}}).status==S::Infeasible,"域外固定");
     check(p.solve_fixed({{count,3},{count,1}}).status==S::Infeasible,"矛盾する固定");
     check(p.solve_fixed({{count,2},{open,0}}).status==S::Infeasible,"局所矛盾");
-    auto global=p.solve({.want_bound=true},rng);
-    expect(global,18.5); check(rng==initial,"決定的探索の乱数消費");
+    auto global=p.solve({.want_bound=true});
+    expect(global,18.5);
     check(!global.objective_bound || *global.objective_bound<=18.5,"全域境界");
     p.set_rhs(demand,7); check(!p.solve({.time_limit_us=0}).feasible,"編集直後");
     check(p.offer_solution(std::array{0.,0.,0.,7.}),"新需要の初期解");
@@ -793,16 +784,8 @@ void edges() {
     check(shifted.feasible && shifted.feasible->x[0]==1,"目的定数と整数解の順位");
     prec.set_objective_offset(0);
     expect(prec.solve({.time_limit_us=0}),4.5);
-    struct Engine {
-        Engine()=default;
-        Engine(const Engine&)=delete;
-        static constexpr unsigned min(){return 3;}
-        static constexpr unsigned max(){return 190;}
-        unsigned operator()(){std::abort();}
-    } engine;
-    expect(prec.solve({},engine),4.5);
-    expect(prec.solve_fixed({{0,0}}, {},engine),3.5);
-    expect(prec.solve_near(shifted.feasible->x,{0},{},engine),4.5);
+    expect(prec.solve_fixed({{0,0}}),3.5);
+    expect(prec.solve_near(shifted.feasible->x,{0}),4.5);
     M show(23);
     std::ostringstream os;
     os << show.solve();

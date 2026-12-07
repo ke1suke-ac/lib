@@ -4,7 +4,7 @@
 
 C++の変数、配列、関数呼び出しを使ったことがあれば読み進められる。最初の四つの例でモデルの作り方を、発展⑩〜⑭で時間を区切った求解や局所探索の使い方を学ぶ。
 
-使用するヘッダは本体と、その本体が読み込むLPの二つ。[mixed_integer_linear_program_v08.hpp](mixed_integer_linear_program_v08.hpp) ／ [linear_program_v14.hpp](linear_program_v14.hpp)
+使用するヘッダは本体と、その本体が読み込むLPの二つ。[mixed_integer_linear_program_v09.hpp](mixed_integer_linear_program_v09.hpp) ／ [linear_program_v14.hpp](linear_program_v14.hpp)
 
 ## 1. 何を解くライブラリか
 
@@ -65,7 +65,7 @@ g++ -std=c++20 -O2 main.cpp -o example
 ```
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -101,7 +101,7 @@ int main() {
 最小コードから変わるのはBの作り方だけ。Bは在庫が3箱あり、1箱につき2枠を使い、利益5が入る。Aは依然として一件限りである。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -129,7 +129,7 @@ int main() {
 次に、好きな重さで引き受けられるばら荷を追加する。在庫は2kg、1kgにつき2枠を使い、利益は5。箱数と違い、0.5kgだけ運べる。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -160,7 +160,7 @@ int main() {
 発展②に「箱は合計2個」という条件を一行だけ足す。Aも一箱と数え、ばら荷は個数に含めない。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -192,7 +192,7 @@ int main() {
 ここからは運送会社が注文を受けた後を考える。これまでは引き受けたい荷物を選べた。今度は**少なくとも2.5kg分の輸送能力を用意する**。自社手配は1kg箱単位で1箱の費用が1、外注は端数も選べて1kgあたり4。どちらも上限は3箱または3kgとする。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -222,7 +222,7 @@ int main() {
 今度は実際の荷物が2.5kgしかなく、ちょうどその量を届けたい。変えるのは `add_ge` の一か所である。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -250,7 +250,7 @@ int main() {
 自社で1箱でも運ぶなら車が必要で、配車料2が掛かる。外注だけなら配車しなくてよい。さらに、どの案にも共通の事務費1が掛かる。前のモデルに、車を出すかを表す二値変数 `on` を加える。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -282,7 +282,7 @@ int main() {
 発展⑥の受注量を「2.5kg以上、3kg以下」に緩める。モデルが大きくなると、係数をデータから組み立てて渡したくなる。ここで、同じ線形式を渡す二つの書き方も試す。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -318,7 +318,7 @@ int main() {
 発展⑥の「受注量と一致させる」モデルに戻る。朝の計画を解いた後、受注量、箱の運賃、事務費が順に変わったとする。制約を追加したときの戻り値を保存しておくと、対応する行を後から編集できる。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -360,7 +360,7 @@ int main() {
 今度は発展②の積載計画を編集する。車を替えたため、積載量は2枠以上3枠以下になった。さらにAの梱包が大きくなり、最後にばら荷の受付を休止する。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -399,7 +399,7 @@ int main() {
 締切のある問題では、最初から一つ提出案を用意できると扱いやすい。発展⑥なら「全量を外注する」は必ず受注2.5kgを満たす。この案を登録して、まず探索時間ゼロで取り出し、その後に改善する。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -447,7 +447,7 @@ int main() {
 発展⑩では最終的に時間無制限で解いた。今度は全体で約20msを使い、1回あたりの予算を約1msにする。小さな例は通常1回で解けるが、大きいモデルでも呼び出し方は同じである。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -487,7 +487,7 @@ int main() {
 「自社便を休むといくらか」「自社便を出して2箱運ぶならいくらか」を、元の受注モデルを保ちながら比べる。局所問題とは、元の選択肢の一部に条件を追加した問題を指す。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -522,7 +522,7 @@ int main() {
 「自社便を出す」という決定を維持しつつ、箱数と外注量を再検討したい。固定するIDをたくさん挙げる代わりに、変更してよい整数変数だけを渡せる。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -559,7 +559,7 @@ int main() {
 発展⑬を繰り返して、毎回違う決定を選び直す。ここで乱数に任せたいのは「次にどの決定を自由にするか」。新しい解が得られたら、それを次の中心に使う。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -580,16 +580,16 @@ int main() {
     for (int free_id : ids) {
         const auto best = p.solve({.time_limit_us = 0});
         if (!best.feasible) return 1;
-        p.solve_near(best.feasible->x, {free_id}, {}, rng);
+        p.solve_near(best.feasible->x, {free_id});  // この整数と全連続変数を選び直す
     }
-    const auto r = p.solve({.time_limit_us = 0}, rng);
+    const auto r = p.solve({.time_limit_us = 0});
     if (r.feasible) std::cout << r.feasible->objective << '\n';
 }
 ```
 
-`ids` に候補のIDを入れ、`mt19937 rng(42)` の42を乱数のシードにして `shuffle` する。各反復で最新の親の候補を読み、`{free_id}` の一変数だけを自由にする。`solve_near` の第3引数 `{}` は既定の `Options`、最後の引数が乱数生成器である。
+`ids` は、見直す決定を表す変数IDの一覧。`std::mt19937 rng(42)` の42が乱数のシードで、`std::shuffle` がこの生成器を使って一覧を並べ替える。見直す順番を指定したいときは、`ids` にその順番でIDを入れ、乱数生成器の作成と並べ替えを省けばよい。
 
-`solve(options, rng)`、`solve_fixed(fixes, options, rng)`、`solve_near(center, ids, options, rng)` は、C++の `uniform_random_bit_generator` に適合する乱数生成器を参照で受け取る。この実装の求解手順は決定的で、これらのメソッドは乱数を消費しない。例で順番を変える操作は `shuffle` に集約されている。
+各反復で `solve({.time_limit_us = 0})` を呼び、元モデルに保存された最新の案を読む。`solve_near(best.feasible->x, {free_id})` の第1引数はその案、第2引数は今回自由にする整数IDの一覧。時間設定を省略して一つの決定を見直すと、改善した案が次の反復の中心になる。
 
 出力は現在の候補の費用で、この実行例では `7`。箱数を先に選び直せば7に届く。一方、配車を先に見直して自社便を止めると、その後に箱数だけを動かしても11のままである。手を分けると行き詰まる場合には、発展⑬の `free_ids` に、連動して変えたい変数を一緒に入れられる。
 
@@ -598,7 +598,7 @@ int main() {
 変数が全て連続なら、同じインターフェースでLPを解ける。二日間で合計1単位の増加が必要とする。今日の増減量は負でもよく、明日に回す量は0以上2以下。今日はできるだけ減らしたい。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -629,7 +629,7 @@ int main() {
 最後に、最小例の「一件を引き受けるか」を「**どの車で**引き受けるか」に拡張する。注文は三件で、重量は順に2、2、1、利益は7、6、4。車は二台で、容量は3と4、使った車だけに配車料2または3が掛かる。注文を分割せず、同じ注文は一度だけ運ぶ。利益から配車料を引いた残りを最大にしたい。
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"
+#include "mixed_integer_linear_program_v09.hpp"
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;
 
@@ -683,7 +683,7 @@ int main() {
 | 値が変わった条件を更新する | `set_rhs`、`set_row_bounds`、`set_row_terms`、`set_var_bounds`、`set_objective_coefficient`、`set_objective_offset` | 発展⑧⑨ |
 | 解・終了理由・改善余地を読む | `solve`、`M::Result`、`M::Solution`、`M::Status`、`operator<<` | 最小コード、発展⑩⑮ |
 | 初期案で始める・時間を分ける | `offer_solution`、`M::Options`、`M::Clock` | 発展⑩⑪ |
-| いくつかの決定を固定・再検討する | `M::Fix`、`solve_fixed`、`solve_near`、各メソッドの乱数生成器付き呼び出し | 発展⑫〜⑭ |
+| いくつかの決定を固定・再検討する | `M::Fix`、`solve_fixed`、`solve_near` | 発展⑫〜⑭ |
 | 最初から複数の連続変数を作る・端を無制限にする | `M(n)`、`M::inf` | 発展③⑮ |
 
 **数の範囲。** `add_var()` も `add_integer()` も引数の既定値は `lo=0, hi=M::inf`。上下限は `lo <= hi` とし、有限の整数変数の端と明示する固定値は絶対値 $2^{53}$ 以下で扱う。一般整数では下限を切り上げ、上限を切り下げる。例えば0.2以上2.8以下なら1と2が残る。0.2以上0.8以下なら整数が一つもなく、結果は `Infeasible`。二値変数の範囲を変更しても選べる値は0と1の中に限られる。

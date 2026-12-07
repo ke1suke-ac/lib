@@ -37,7 +37,7 @@ $$z=c_ {0}+\sum_ {j=1}^{n}c_ {j}x_ {j}$$
 
 ## 2. APIリファレンス
 
-使用する本体と依存ヘッダを同じディレクトリに置き、C++から本体をインクルードする。[mixed_integer_linear_program_v08.hpp](mixed_integer_linear_program_v08.hpp) ／ [linear_program_v14.hpp](linear_program_v14.hpp)
+使用する本体と依存ヘッダを同じディレクトリに置き、C++から本体をインクルードする。[mixed_integer_linear_program_v09.hpp](mixed_integer_linear_program_v09.hpp) ／ [linear_program_v14.hpp](linear_program_v14.hpp)
 
 以下の `M` は `mixed_integer_linear_programming::MixedIntegerLinearProgram` の別名。表の引数名はコードで読み替えやすいよう統一した。`=` に続く値は引数を省略したときの値で、`=` のない引数は指定が必要。戻り値の `void` は、操作がモデルに反映され、呼び出し式から受け取る値がないことを表す。
 
@@ -92,21 +92,18 @@ $$z=c_ {0}+\sum_ {j=1}^{n}c_ {j}x_ {j}$$
 
 ### 2.5 解を登録する・全体または一部を解く
 
-`opt` の型は `M::Options`。引数列が `opt = {}` で終わる形では設定を省略できる。`rng` 付きの形を使うときは、既定の設定でも `{}` を明示する。
+`opt` の型は `M::Options`。三つの求解メソッドはいずれも末尾の `opt` を省略でき、その場合は時間制限なし・境界の要求なしで解く。
 
 | メソッド | 引数・使い方 | 戻り値 |
 |---|---|---|
 | `offer_solution(x)` | `x` は `std::span<const double>` に渡せる `vector<double>` や `array<double, N>` など。全変数分の有限な値をID順に指定。整数・二値成分は許容範囲内の整数値そのものを使う | `bool`。元モデルで検査に通れば `true`。長さ・整数性・制約等が合わなければ `false`。`true` は、既存の最良案を更新した場合にも、既存案の方が良かった場合にも返る |
 | `solve(opt = {})` | 元モデルを指定時間内で解く。未編集なら中断した全体求解を続ける | `M::Result`。元モデルに対する結果 |
-| `solve(opt, rng)` | 同じ全体求解。`rng` は下記の乱数生成器への参照 | `M::Result` |
 | `solve_fixed(fixes, opt = {})` | `fixes` は `M::Fix` の列。列挙した整数・二値だけを整数値に固定し、ほかの変数を元の範囲で選ぶ。空列も可 | `M::Result`。固定条件下の結果 |
-| `solve_fixed(fixes, opt, rng)` | 上と同じ固定・設定に乱数生成器を渡す | `M::Result` |
 | `solve_near(center, free_ids, opt = {})` | `center` は全変数分の `std::span<const double>`。`free_ids` は自由にする整数・二値のID列。**列にない整数**を中心値に固定し、列にある整数と**全ての連続変数**を選び直す | `M::Result`。その局所範囲での結果 |
-| `solve_near(center, free_ids, opt, rng)` | 同じ中心・自由ID・設定に乱数生成器を渡す | `M::Result` |
 
 固定する値は絶対値 $2^{53}$ 以下。`solve_fixed` で同一IDを同じ値に固定する重複は有効。異なる値への二重固定や、変数の範囲にない整数値への固定は `Infeasible` になる。連続変数IDは `fixes` や `free_ids` に指定できない。`solve_near` で実際に固定される中心成分は、有限かつ表現範囲内の整数値でなければならない。自由な整数と連続変数の中心成分は読まない。`free_ids` が空なら全整数を固定し、全整数のIDを渡せば元問題に戻る。「近く」に距離や変更個数の上限は付かない。
 
-`rng` は `std::uniform_random_bit_generator` に適合する生成器（例 `std::mt19937`）。既定で生成器を渡す必要はない。求解手順自体は決定的で、三つの `rng` 付きオーバーロードは生成器を消費しない。例3.17では呼び出し側で、どの設備を自由にするかを抽選している。
+どの整数変数を見直すかは、呼び出し側で `free_ids` に指定する。例3.17では、変更を許された設備の中から一部を抽選し、選んだ設備のIDを `solve_near` に渡す。
 
 **再利用の範囲。** 整数モデルでは、全体探索を中断して同じモデルの `solve` を呼ぶと続きを進められる。行、変数域、目的係数に実質的な変更があれば探索を作り直し、以前の候補を新条件で検算する。編集直後に時間ゼロで読むと、未検算の解は返らないことがある。目的定数だけの編集や、同一と確認できる再設定では探索を引き継ぐ。局所求解で得た候補は元モデルでも検査される。固定で実際に範囲を狭めた局所探索の途中経過は、次の局所呼び出しへは継続しない。全整数を固定して続けて解く場合には直前の連続計算の状態を再利用できる。固定しても範囲が変わらないときは元モデルの求解として扱う。
 
@@ -186,7 +183,7 @@ g++ -std=c++20 -O2 main.cpp -o sample
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -252,7 +249,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -312,7 +309,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -370,7 +367,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -419,7 +416,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -467,7 +464,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -528,7 +525,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -581,7 +578,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -645,7 +642,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -694,7 +691,7 @@ Bの到着を時刻1まで待ち、Bを1〜3、Aを3〜7に処理する。出力
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -744,7 +741,7 @@ Aを2箱、Bを1箱にすると、晴れは9点、雨は7点。どちらの日�
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -804,7 +801,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -856,7 +853,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -916,7 +913,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -978,7 +975,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -1004,14 +1001,13 @@ int main() {
     p.maximize(reward);    // 修理による回復点を最大化する
     if (!p.offer_solution(start)) return 1;  // 実行可能な完成案を先に確保する
 
-    std::mt19937 rng(42);
     M::Options opt;  // 一回の時間枠と、全呼び出し共通の締切を指定する
     opt.time_limit_us = 1000;  // 一回の探索に約1msずつ渡す
     opt.deadline = M::Clock::now() + std::chrono::microseconds(budget_us);  // 求解全体の終了時刻
     opt.want_bound = true;  // 取得できれば最大点の上限も読む
     auto r = p.solve({.time_limit_us = 0, .want_bound = true});  // 探索開始前の登録案を取り出す
     while (r.status == M::Status::TimeLimit && M::Clock::now() < *opt.deadline) {  // 時間が残れば再開
-        r = p.solve(opt, rng);  // 同じpで探索を続ける。求解側はrngを消費しない
+        r = p.solve(opt);  // 同じモデルで前回の続きから探索する
     }
     std::cout << r.status << '\n';  // 時間切れでも解がある場合がある
     if (r.feasible) std::cout << r.feasible->objective << '\n';  // 提出可能な案の点数
@@ -1043,7 +1039,7 @@ none
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -1059,9 +1055,8 @@ int main() {
     p.add_le({{boxes, 1}, {on, -double(max_boxes)}}, 0);  // 自社便を休むと箱数も0
     p.add_eq({{boxes, 1}, {hire, 1}}, need);         // 合計を受注kgに一致させる
     p.minimize({{on, fee}, {boxes, box_cost}, {hire, unit}});  // 配車、自社、外注の費用
-    std::mt19937 rng(7);
     // 固定は整数変数だけ。境界もこの局所域のもの
-    const auto off = p.solve_fixed({{on, 0}}, {.want_bound = true}, rng);
+    const auto off = p.solve_fixed({{on, 0}}, {.want_bound = true});
     const std::array<M::Fix, 2> fixed{{{on, 1}, {boxes, fixed_boxes}}};   // 各組は変数IDと固定値
     const auto specific = p.solve_fixed(fixed);  // 全整数を固定しても連続の外注量は自由
     const auto global = p.solve();               // 元モデルの固定範囲は変わっていない
@@ -1103,7 +1098,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -1148,8 +1143,7 @@ int main() {
     std::shuffle(free_ids.begin(), free_ids.end(), rng);  // 乱数を使うのは外側の候補選択
     free_ids.resize(count);  // 入力は0以上、候補数以下
     const auto base = p.solve_near(center, {});  // 全設備を中心に固定し、外部調達だけを最適化
-    // 指定設備と全連続変数が自由。求解側はrngを消費しない
-    const auto r = p.solve_near(center, free_ids, {}, rng);
+    const auto r = p.solve_near(center, free_ids);  // 抽選した設備と全連続変数を選び直す
     for (const auto* plan : {&base, &r}) {  // 出発案と局所解の費用を比較
         if (plan->status == M::Status::Optimal && plan->feasible) {  // 各範囲で最適か確認する
             std::cout << plan->feasible->objective << '\n';  // その範囲での最小費用
@@ -1185,7 +1179,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -1241,7 +1235,7 @@ Unbounded
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -1313,7 +1307,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
@@ -1382,7 +1376,7 @@ int main() {
 **コード**
 
 ```cpp
-#include "mixed_integer_linear_program_v08.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
+#include "mixed_integer_linear_program_v09.hpp"  // MILP本体。依存するLPヘッダも同じ場所に置く
 
 using M = mixed_integer_linear_programming::MixedIntegerLinearProgram;  // モデルと関連型の短い名前
 
