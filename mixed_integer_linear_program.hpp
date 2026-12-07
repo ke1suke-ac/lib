@@ -6,7 +6,7 @@
 // 目的定数のみの編集と、正規化して同一と確認できる再設定は木を保持する
 // 固定で域が変わらなければ親の探索を続ける。域を狭めた局所解は元モデルで検査し、全整数固定の反復では直前の局所LP基底を再利用する
 #include <bits/stdc++.h>
-#include "linear_program_v14.hpp"
+#include "linear_program.hpp"
 
 namespace mixed_integer_linear_programming {
 
