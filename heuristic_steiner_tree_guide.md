@@ -52,7 +52,7 @@ $$\min_ {A\subseteq E\setminus B}\ C_ {\mathrm{add}}(A)=\sum_ {e\in A}c_ {e}\qua
 
 最適性が必要な場合や問題が小さい場合は、以下を先に検討する。ここで挙げる厳密解法は、このヘッダの公開solverに切り替えモードとして実装されているものではない。**厳密解法を完走できれば、その最適費用は本ライブラリの実行可能解の費用以下になる。常に差が出るわけではない。**
 
-以下では $N=\lvert V\rvert$、$M=\lvert E\rvert$、$K=\lvert T\rvert$ とする。
+以下では $N=\lvert V\rvert$、 $M=\lvert E\rvert$、 $K=\lvert T\rvert$ とする。
 
 | 条件 | 厳密解法と利用判断 |
 |---|---|
@@ -67,7 +67,7 @@ $$\min_ {A\subseteq E\setminus B}\ C_ {\mathrm{add}}(A)=\sum_ {e\in A}c_ {e}\qua
 | 幅の小さい木分解が得られる | 木幅をパラメータとするDP。幅が小さい場合に有力だが、分解の用意と実装が必要 |
 | 制限がなくても、十分な計算時間を使える | 数理最適化・分枝限定・削減を組み合わせた専用厳密solverを検討する |
 
-terminal部分集合DPの代表的な計算量は $O(3^K N+2^K(M+N\log N))$、主要な表は $O(2^K N)$ である。指数部分のため、頂点数だけでなくterminal数が判断を左右する。例えば単に「terminalが少ない」と判断する前に、$2^K N$ 個の費用と復元情報がメモリに入るかを計算するとよい。部分集合DP、Dijkstraとの組み合わせ、木幅による解法は [Hougardy・Silvanus・Vygen, Dijkstra meets Steiner](https://arxiv.org/abs/1406.0492) に説明されている。
+terminal部分集合DPの代表的な計算量は $O(3^K N+2^K(M+N\log N))$、主要な表は $O(2^K N)$ である。指数部分のため、頂点数だけでなくterminal数が判断を左右する。例えば単に「terminalが少ない」と判断する前に、 $2^K N$ 個の費用と復元情報がメモリに入るかを計算するとよい。部分集合DP、Dijkstraとの組み合わせ、木幅による解法は [Hougardy・Silvanus・Vygen, Dijkstra meets Steiner](https://arxiv.org/abs/1406.0492) に説明されている。
 
 専用solverの例は [SCIP-Jack](https://scipjack.zib.de/) である。大きな問題でも最適性を証明できる場合があるが、全ての入力で短時間に完了する保証はない。時間切れで得た暫定解と、最適性が証明された解は区別する。
 
@@ -241,13 +241,13 @@ g++ -std=c++20 -O2 -Wall -Wextra -Wshadow -Wconversion -Werror example.cpp -o ex
 
 ### 5.4 cacheに必要なメモリ
 
-$N$ を頂点数、$K$ を重複除去後のterminal数とすると、表の論理サイズは次のとおり。
+$N$ を頂点数、 $K$ を重複除去後のterminal数とすると、表の論理サイズは次のとおり。
 
 $$B_ {\mathrm{cache}}=KN\bigl(\operatorname{sizeof}(\texttt{long long})+\operatorname{sizeof}(\texttt{int})\bigr)$$
 
-$B_ {\mathrm{cache}}$ は距離と親辺表の合計byte数で、通常は $12KN$ byte。例えば $N=10000$、$K=20$ なら約2.29 MiBである。CSRや作業配列などのメモリは別途必要になる。
+$B_ {\mathrm{cache}}$ は距離と親辺表の合計byte数で、通常は $12KN$ byte。例えば $N=10000$、 $K=20$ なら約2.29 MiBである。CSRや作業配列などのメモリは別途必要になる。
 
-`auto_select` は、`fast` 以外・$K\leq32$・表が `memory_limit_bytes/2` 以下・時間見積りに収まる、という条件でcacheを選ぶ。`terminal_cache_auto_max_k()` はこの32を返す。明示 `terminal_cache` なら $K>32$ も指定可能だが、表が `memory_limit_bytes` を超える場合や処理前に時間切れの場合は `on_demand` に切り替わる。保存済み表があることだけで、自動選択がcacheに変わるわけではない。
+`auto_select` は、`fast` 以外・ $K\leq32$・表が `memory_limit_bytes/2` 以下・時間見積りに収まる、という条件でcacheを選ぶ。`terminal_cache_auto_max_k()` はこの32を返す。明示 `terminal_cache` なら $K>32$ も指定可能だが、表が `memory_limit_bytes` を超える場合や処理前に時間切れの場合は `on_demand` に切り替わる。保存済み表があることだけで、自動選択がcacheに変わるわけではない。
 
 ### 5.5 ユースケースによる準備の違い
 
@@ -1139,16 +1139,16 @@ cache方式では、各未接続terminalについて現在の木上の最良接�
 
 ### 9.10 計算量とメモリの読み方
 
-非負整数重みのDijkstra1回を $D(N,M)$ と書く。固定64bitのradix heapを使うため、一般的な見積りとして $O(N+M(1+\log(C+1)))$ を置ける。$C$ は扱う有限距離の規模で、ビット数は64に制限される。0費用辺だけでも辺の走査は必要である。実時間は訪問範囲と重み分布にも依存する。
+非負整数重みのDijkstra1回を $D(N,M)$ と書く。固定64bitのradix heapを使うため、一般的な見積りとして $O(N+M(1+\log(C+1)))$ を置ける。 $C$ は扱う有限距離の規模で、ビット数は64に制限される。0費用辺だけでも辺の走査は必要である。実時間は訪問範囲と重み分布にも依存する。
 
 | 処理 | 主な費用 |
 |---|---|
 | 辺登録 | 1回あたり償却 $O(1)$ |
 | CSR・全辺のradix整列 | 固定64bitでは $O(N+M)$ 時間・領域 |
 | terminalの正規化 | $O(K\log K)$ |
-| 長さ $L$ の候補辺の正規化 | $O(K\log K+N+L\log L)$ が公開呼び出し全体の目安。$L$ は入力の重複も含む |
+| 長さ $L$ の候補辺の正規化 | $O(K\log K+N+L\log L)$ が公開呼び出し全体の目安。 $L$ は入力の重複も含む |
 | terminal表の全構築 | $K$ 回のDijkstraと $O(KN)$ 領域 |
-| terminal表の共通行再利用 | 新規terminal数を $\Delta K$ とすると、$\Delta K$ 回のDijkstraと共有行移動。最悪 $O(KN)$ の移動領域走査 |
+| terminal表の共通行再利用 | 新規terminal数を $\Delta K$ とすると、 $\Delta K$ 回のDijkstraと共有行移動。最悪 $O(KN)$ の移動領域走査 |
 | on-demand逐次構築 | 多くてterminal数に比例する増分伝播。最悪の目安は $O(KD(N,M))$ |
 | cache利用の逐次構築 | 木へ入る頂点の走査と未接続terminalの選択が中心。経路復元・正規化は別途必要 |
 | 局所探索 | 調べる候補数に応じたDijkstra・全辺走査・候補正規化。時間切れと改善の有無で変わる |

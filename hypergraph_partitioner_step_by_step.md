@@ -1,8 +1,8 @@
-# HypergraphPartitioner v07 ステップバイステップガイド
+# HypergraphPartitioner v08 ステップバイステップガイド
 
 **仕事の割当、共有物の容量、候補の採否を、小さな動くC++コードから学ぶ。**
 
-対象は `hypergraph_partitioner_v07.hpp`。数学は高校で学ぶ和・不等式・二次式を使います。C++の変数、配列、繰返しを知っていれば読み進められるよう、ライブラリ特有の用語は登場時に説明します。
+対象は `hypergraph_partitioner_v08.hpp`。数学は高校で学ぶ和・不等式・二次式を使います。C++の変数、配列、繰返しを知っていれば読み進められるよう、ライブラリ特有の用語は登場時に説明します。
 
 最小例1本と発展例26本は、すべて独立したプログラムです。各例の「変更点」は直前または指定した例との関係を示しますが、コードをつぎ足して実行する必要はありません。
 
@@ -65,15 +65,15 @@ AとBは条件を満たす**実行可能解**です。その中では費用が�
 
 | 記号 | 意味 |
 |---|---|
-| $N$、$v$ | 要素数と要素番号。$v=0,\ldots,N-1$ |
-| $K$、$k$ | グループ数とグループ番号。$k=0,\ldots,K-1$ |
-| $R$、$r$ | 資源の種類数と資源番号。$r=0,\ldots,R-1$ |
-| $M$、$e$ | ハイパー辺数と辺番号。$e=0,\ldots,M-1$ |
-| $a$、$a_ {v}$ | 割当全体と、要素$v$の配置先。通常は$0$以上$K-1$以下、未採用は$-1$ |
-| $T_ {e}$ | 辺$e$に含まれる要素番号の集合 |
-| $\mathbf{1}[条件]$ | 条件が成り立つなら1、そうでなければ0 |
+| $N$、 $v$ | 要素数と要素番号。 $v=0,\ldots,N-1$ |
+| $K$、 $k$ | グループ数とグループ番号。 $k=0,\ldots,K-1$ |
+| $R$、 $r$ | 資源の種類数と資源番号。 $r=0,\ldots,R-1$ |
+| $M$、 $e$ | ハイパー辺数と辺番号。 $e=0,\ldots,M-1$ |
+| $a$、 $a_ {v}$ | 割当全体と、要素 $v$ の配置先。通常は $0$ 以上 $K-1$ 以下、未採用は $-1$ |
+| $T_ {e}$ | 辺 $e$ に含まれる要素番号の集合 |
+| $\mathbf{1}[\text{条件}]$ | 条件が成り立つなら1、そうでなければ0 |
 
-記号 $\sum$ は「足し合わせる」という意味です。例えば $\sum_ {v=0}^{N-1}$ は全要素について足し合わせます。$\sum_ {v\in T_ {e}}$ は、その辺の要素だけが対象です。
+記号 $\sum$ は「足し合わせる」という意味です。例えば $\sum_ {v=0}^{N-1}$ は全要素について足し合わせます。 $\sum_ {v\in T_ {e}}$ は、その辺の要素だけが対象です。
 
 $$n_ {k}=\sum_ {v=0}^{N-1}\mathbf{1}[a_ {v}=k],\qquad c_ {e,k}=\sum_ {v\in T_ {e}}\mathbf{1}[a_ {v}=k]$$
 
@@ -81,10 +81,10 @@ $$s_ {e}=\sum_ {k=0}^{K-1}\mathbf{1}[c_ {e,k}>0],\qquad q_ {e}=\sum_ {k=0}^{K-1}
 
 | 記号 | 意味 |
 |---|---|
-| $n_ {k}$ | グループ$k$に置いた全要素の個数 |
-| $c_ {e,k}$ | 辺$e$のグループ$k$における `local` 個数 |
-| $s_ {e}$ | 辺$e$の `span` |
-| $q_ {e}$ | 辺$e$の `selected` |
+| $n_ {k}$ | グループ $k$ に置いた全要素の個数 |
+| $c_ {e,k}$ | 辺 $e$ のグループ $k$ における `local` 個数 |
+| $s_ {e}$ | 辺 $e$ の `span` |
+| $q_ {e}$ | 辺 $e$ の `selected` |
 
 資源の合計には、要素が単独で使う分と、共有物が使う分があります。
 
@@ -92,15 +92,15 @@ $$x_ {k,r}=\sum_ {v=0}^{N-1}\mathbf{1}[a_ {v}=k]\ell_ {v,k,r}+\sum_ {e=0}^{M-1}\
 
 | 記号 | 意味・対応する入力 |
 |---|---|
-| $\ell_ {v,k,r}$ | 要素$v$をグループ$k$へ置いたときの資源$r$の負荷。`Vertex.load` と `load_by_group` |
-| $b_ {e,k,r}$ | 辺$e$の共有物がグループ$k$で使う資源$r$の量。`shared_load` と `shared_load_by_group` |
-| $x_ {k,r}$ | グループ$k$で使う資源$r$の合計 |
+| $\ell_ {v,k,r}$ | 要素 $v$ をグループ $k$ へ置いたときの資源 $r$ の負荷。`Vertex.load` と `load_by_group` |
+| $b_ {e,k,r}$ | 辺 $e$ の共有物がグループ $k$ で使う資源 $r$ の量。`shared_load` と `shared_load_by_group` |
+| $x_ {k,r}$ | グループ $k$ で使う資源 $r$ の合計 |
 
 共有物は、同じ辺の要素を1個置いても3個置いても、そのグループで**一度だけ**負荷に加わります。別のグループにも置けば、そちらでも一度加わります。別々の辺に設定した共有負荷は足し算です。
 
 ### 1.4　目的関数
 
-割当全体の費用を $J(a)$ と書くと、目的関数は次の式です。全制約を満たす割当$a$の中で、$J(a)$を最小にします。
+割当全体の費用を $J(a)$ と書くと、目的関数は次の式です。全制約を満たす割当 $a$ の中で、 $J(a)$ を最小にします。
 
 $$J(a)=C_ {0}+\sum_ {v=0}^{N-1}d_ {v}(a_ {v})+\sum_ {k=0}^{K-1}\left(o_ {k}\mathbf{1}[n_ {k}>0]+\sum_ {r=0}^{R-1}P_ {k,r}(x_ {k,r})\right)+\sum_ {e=0}^{M-1}\left(F_ {e}(s_ {e})+H_ {e}(q_ {e})+\sum_ {k=0}^{K-1}G_ {e,k}(c_ {e,k})\right)$$
 
@@ -108,7 +108,7 @@ $$J(a)=C_ {0}+\sum_ {v=0}^{N-1}d_ {v}(a_ {v})+\sum_ {k=0}^{K-1}\left(o_ {k}\math
 
 | 記号 | 何の費用か | API |
 |---|---|---|
-| $J(a)$ | 割当$a$全体の費用。小さいほどよい | `Evaluation.cost`、`Result.cost` |
+| $J(a)$ | 割当 $a$ 全体の費用。小さいほどよい | `Evaluation.cost`、`Result.cost` |
 | $C_ {0}$ | 割当によらない定数 | `Problem.constant` |
 | $d_ {v}(a_ {v})$ | 要素ごとの配置費用。未採用なら未採用費用 | `default_cost`、`cost_by_group`、`reject_cost` |
 | $o_ {k}$ | グループを一度でも使うと発生する固定費 | `Group.open_cost` |
@@ -119,24 +119,24 @@ $$J(a)=C_ {0}+\sum_ {v=0}^{N-1}d_ {v}(a_ {v})+\sum_ {k=0}^{K-1}\left(o_ {k}\math
 
 `cost_by_group` が指定されたグループでは、その値が `default_cost` を**置き換えます**。同様に、名前が `_by_group` で終わる設定は、対応する既定値への加算ではなく置換です。
 
-費用を負にすると報酬を表せます。例えば費用$-6$は費用$-2$より望ましくなります。円、遅延、満足度などを同時に扱うなら、互いの重みを決めて同じ評価尺度に換算するのは利用者の役割です。
+費用を負にすると報酬を表せます。例えば費用 $-6$ は費用 $-2$ より望ましくなります。円、遅延、満足度などを同時に扱うなら、互いの重みを決めて同じ評価尺度に換算するのは利用者の役割です。
 
-**個数から費用を作る `CountCost`。** 上の $F$、$G$、$H$ はすべて、非負整数$c$を費用へ変える同じ型を使います。
+**個数から費用を作る `CountCost`。** 上の $F$、 $G$、 $H$ はすべて、非負整数 $c$ を費用へ変える同じ型を使います。
 
 $$f(c)=\alpha\mathbf{1}[c>0]+\beta\max(c-1,0)+\gamma\mathbf{1}[c\geq2]+t_ {c}$$
 
 | 記号 | 意味・API |
 |---|---|
-| $f$、$c$ | 費用関数と入力個数。設定場所に応じて `span`、`selected`、`local` を渡す |
+| $f$、 $c$ | 費用関数と入力個数。設定場所に応じて `span`、`selected`、`local` を渡す |
 | $\alpha$ | 1個以上なら発生する費用。`active` |
 | $\beta$ | 2個目から1個増えるごとに加える費用。`extra` |
 | $\gamma$ | 2個以上になった場合に一度加える費用。`cut_value` |
-| $t_ {c}$ | `table[c]` の追加費用。表を省略すると全て0。$t_ {0}=0$が必要 |
-| $\max(u,v)$ | $u$と$v$の大きい方。ここでは個数が0でも追加費用を負にしないために使う |
+| $t_ {c}$ | `table[c]` の追加費用。表を省略すると全て0。 $t_ {0}=0$ が必要 |
+| $\max(u,v)$ | $u$ と $v$ の大きい方。ここでは個数が0でも追加費用を負にしないために使う |
 
 例えば `connectivity(5)` は $\alpha=0,\beta=5,\gamma=0$、表なしです。1グループに収まれば0、2グループに広がると5、3グループなら10です。
 
-**負荷から費用を作る `LoadPenalty`。** 目標より足りない量を$z^-$、多すぎる量を$z^+$とします。
+**負荷から費用を作る `LoadPenalty`。** 目標より足りない量を $z^-$、多すぎる量を $z^+$ とします。
 
 $$z^-=\max(\ell^{\mathrm{soft}}_ {k,r}-x_ {k,r},0),\qquad z^+=\max(x_ {k,r}-u^{\mathrm{soft}}_ {k,r},0)$$
 
@@ -144,10 +144,10 @@ $$P_ {k,r}(x_ {k,r})=A_ {k,r}z^-+B_ {k,r}(z^-)^2+C_ {k,r}z^++D_ {k,r}(z^+)^2$$
 
 | 記号 | API・意味 |
 |---|---|
-| $\ell^{\mathrm{soft}}_ {k,r}$、$u^{\mathrm{soft}}_ {k,r}$ | `LoadPenalty.lower`、`upper`。望ましい負荷の下端・上端 |
-| $z^-$、$z^+$ | 目標に対する不足量・超過量。いずれも0以上 |
-| $A_ {k,r}$、$B_ {k,r}$ | `under_linear`、`under_quadratic`。不足の一次・二次係数 |
-| $C_ {k,r}$、$D_ {k,r}$ | `over_linear`、`over_quadratic`。超過の一次・二次係数 |
+| $\ell^{\mathrm{soft}}_ {k,r}$、 $u^{\mathrm{soft}}_ {k,r}$ | `LoadPenalty.lower`、`upper`。望ましい負荷の下端・上端 |
+| $z^-$、 $z^+$ | 目標に対する不足量・超過量。いずれも0以上 |
+| $A_ {k,r}$、 $B_ {k,r}$ | `under_linear`、`under_quadratic`。不足の一次・二次係数 |
+| $C_ {k,r}$、 $D_ {k,r}$ | `over_linear`、`over_quadratic`。超過の一次・二次係数 |
 
 二次式は、外れる量が大きいほど費用が急に増える形を作れます。通常は係数を0以上にします。コード上は有限の負の係数も指定できますが、その場合は「目標から外れることへの報酬」という別の意味になります。
 
@@ -161,7 +161,7 @@ $$P_ {k,r}(x_ {k,r})=A_ {k,r}z^-+B_ {k,r}(z^-)^2+C_ {k,r}z^++D_ {k,r}(z^+)^2$$
 | 辺の採用要素数の範囲 | `min_selected`、`max_selected` |
 | 辺から各グループへ置く要素数の範囲 | `local_lower`、`local_upper` と各 `_by_group` |
 
-資源の下限・上限を $L_ {k,r}$、$U_ {k,r}$ と書けば、条件は $L_ {k,r}\leq x_ {k,r}\leq U_ {k,r}$ です。これは `LoadPenalty` の目標区間とは別です。`lower_only_if_used=true` のグループは、空ならこの**必須の下限だけ**を免除します。
+資源の下限・上限を $L_ {k,r}$、 $U_ {k,r}$ と書けば、条件は $L_ {k,r}\leq x_ {k,r}\leq U_ {k,r}$ です。これは `LoadPenalty` の目標区間とは別です。`lower_only_if_used=true` のグループは、空ならこの**必須の下限だけ**を免除します。
 
 同様に、辺の `span`、`selected`、`local` は、それぞれ指定した下限以上・上限以下でなければいけません。特に `local_lower` は、その辺の要素をまだ置いていないグループにも適用されます。
 
@@ -181,7 +181,7 @@ $$P_ {k,r}(x_ {k,r})=A_ {k,r}z^-+B_ {k,r}(z^-)^2+C_ {k,r}z^++D_ {k,r}(z^+)^2$$
 | 各要素の負荷が一律1。グループの無条件の人数上下限と配置費用だけ | 最小費用流。1対1なら線形割当ソルバーも候補 | 使用時だけの人数下限、異なる重量、共有負荷、グループ固定費、辺の費用・制約を加えると、そのままではこの形でなくなる |
 | 必須要素を2グループに分ける。空グループも可。配置費用と、2要素の組が分かれたときの非負費用だけ | s-t最小カット | 人数・容量の均等化条件や他の集団制約を足さない。負の分離費用もこの条件から外れる |
 | グループが1個、採否選択、1種類の整数容量、要素ごとの費用だけ | 0–1ナップサックの動的計画法など | 共有物や辺による相互作用がないこと。容量の数値が大きいと計算量が問題になる |
-| 要素がごく少ない | 全割当の列挙 | 全要素が未採用も選べる場合、候補数は最大$(K+1)^N$。急増する |
+| 要素がごく少ない | 全割当の列挙 | 全要素が未採用も選べる場合、候補数は最大 $(K+1)^N$。急増する |
 
 最小費用流による割当の例は[OR-Tools公式解説](https://developers.google.com/optimization/flow/assignment_min_cost_flow)にあります。2値の費用をグラフカットで扱える条件の一次資料は[Kolmogorov・Zabihの論文](https://www.microsoft.com/en-us/research/publication/what-energy-functions-can-be-minimized-via-graph-cuts/)です。上表の条件は、それらの一般論に本ライブラリの設定を対応させたものです。
 
@@ -208,7 +208,7 @@ ZIPには本書、対象ヘッダ、`examples/example01.cpp`〜`example27.cpp`�
 
 GCCとlibstdc++、C++20以上を使います。ヘッダは `<bits/stdc++.h>` とGCC系の `__INCLUDE_LEVEL__` を使うため、すべてのC++処理系でそのまま動くという意味ではありません。外部の数理最適化ライブラリは不要です。
 
-各例をコピーして `example.cpp` として保存し、同じディレクトリへ `hypergraph_partitioner_v07.hpp` を置きます。そのディレクトリで次を実行します。
+各例をコピーして `example.cpp` として保存し、同じディレクトリへ `hypergraph_partitioner_v08.hpp` を置きます。そのディレクトリで次を実行します。
 
 ```bash
 g++ -std=c++20 -O2 -Wall -Wextra -pedantic example.cpp -o example
@@ -235,7 +235,7 @@ g++ -std=c++20 -O2 -I . examples/example01.cpp -o example01
 ファイル：`examples/example01.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -247,11 +247,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -267,9 +263,13 @@ int main() {
 
 `solve({20'000})` の引数は `Options` です。最初の欄 `time_limit_us` に20,000マイクロ秒、すなわち20ミリ秒を渡しています。C++の数値中の `'` は桁区切りです。第2の欄 `annealing` は省略して既定の `true` を使います。時間は厳密な打切り時刻ではなく、初期化や最後の評価などで超えることがあります。
 
-**5. 結果を読む。** `r.feasible` は全制約を満たしたか、`r.cost` は目的関数の値です。`r.assignment[v]` が要素番号$v$の配置先です。`std::boolalpha` により真偽値を `1/0` ではなく `true/false` と表示します。
+**5. 結果を読む。** `std::cout << r << '\n';` で結果を1行に表示できます。`r.feasible` は全制約を満たしたか、`r.cost` は目的関数の値です。`r.assignment[v]` が要素番号 $v$ の配置先です。真偽値は `true/false`、配列は `[0, 0, 1, 1]` のように表示します。`cout` を `cerr` に変えれば、標準エラー出力へ出せます。
 
-例えば `assignment: 0 0 1 1` は最適解の一つで、`feasible=true cost=0` になります。グループ名を交換した `1 1 0 0` も同じ費用です。`feasible=false` の割当は、低い費用でも実際の配置に採用しません。原因の読み方は例18で学びます。
+例えば `assignment=[0, 0, 1, 1]` は最適解の一つで、`feasible=true, cost=0` になります。グループ名を交換した `[1, 1, 0, 0]` も同じ費用です。`feasible=false` の割当は、低い費用でも実際の配置に採用しません。原因の読み方は例18で学びます。
+
+出力には、違反一覧 `violation`、部分範囲との衝突 `scope_conflict`、今回の試行回数 `iterations`、経過マイクロ秒 `elapsed_us` も含まれます。実行可能なこの例では `violation=[]`、`scope_conflict=false` です。これらの詳しい読み方は例18・21・24で扱います。
+
+`assignment` と `violation` はそれぞれ先頭20件まで表示し、残りが5件なら `... (+5)` と付けます。結果の配列そのものは全件保持しています。演算子は改行を付けないため、コードで最後に `'\n'` を足しています。
 
 この例の目的関数は、辺1本の $5\max(s_ {0}-1,0)$ だけです。それ以外の費用は既定で0です。
 
@@ -280,7 +280,7 @@ int main() {
 ファイル：`examples/example02.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -298,11 +298,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -317,7 +313,7 @@ int main() {
 
 要素0、1をグループ0へ、2、3をグループ1へ置けば、配置費用0、辺の費用0、定数2で合計2です。2つのグループを交換すると、配置費用が合計6増えます。
 
-`constant` は、割当同士の優劣を変えません。出力する総額の調整に使います。費用の各設定は `double` で、有限の負の値も使えます。例えば「ここへ置くと2の報酬」は配置費用$-2$です。
+`constant` は、割当同士の優劣を変えません。出力する総額の調整に使います。費用の各設定は `double` で、有限の負の値も使えます。例えば「ここへ置くと2の報酬」は配置費用 $-2$ です。
 
 ### 例03　発展②：仕事ごとの大きさを変える
 
@@ -326,7 +322,7 @@ int main() {
 ファイル：`examples/example03.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -342,11 +338,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -363,7 +355,7 @@ int main() {
 ファイル：`examples/example04.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -379,11 +371,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -405,7 +393,7 @@ CPUとメモリを足して8以下、という意味ではありません。各�
 ファイル：`examples/example05.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -423,11 +411,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -444,7 +428,7 @@ int main() {
 ファイル：`examples/example06.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -459,11 +443,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -485,7 +465,7 @@ int main() {
 ファイル：`examples/example07.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -500,11 +480,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -521,7 +497,7 @@ int main() {
 ファイル：`examples/example08.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -541,11 +517,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -562,7 +534,7 @@ int main() {
 ファイル：`examples/example09.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -587,11 +559,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -605,7 +573,7 @@ int main() {
 | `over_linear = 3` | 超過1単位につき3 |
 | `over_quadratic = 4` | 超過量の二乗に4をかける |
 
-負荷1なら不足は2なので、費用は $1\times2+2\times2^2=10$。負荷5なら超過は2で、$3\times2+4\times2^2=22$ です。コードの `f(負荷)` に相当する呼出しで、探索せず費用を確かめられます。
+負荷1なら不足は2なので、費用は $1\times2+2\times2^2=10$。負荷5なら超過は2で、 $3\times2+4\times2^2=22$ です。コードの `f(負荷)` に相当する呼出しで、探索せず費用を確かめられます。
 
 例03で0と1を同じグループへ置いた割当は、負荷4と2になります。目標費用が7と3で合計10です。0と1を分けて負荷3ずつにすれば、目標費用0、辺の費用5、合計5です。ここでは分ける方が望ましくなります。
 
@@ -618,7 +586,7 @@ int main() {
 ファイル：`examples/example10.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -633,11 +601,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -662,7 +626,7 @@ int main() {
 ファイル：`examples/example11.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -681,11 +645,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -695,7 +655,7 @@ int main() {
 | `local_cost = activation(2)` | この辺の要素を、そのグループへ1個以上置くと費用2 |
 | `local_cost_by_group = {{1, activation(5)}}` | グループ1では費用2を費用5へ置き換える |
 
-`activation(w)` は個数0で0、1以上で一律$w$を返す `CountCost` です。`local_cost` に設定したので、入力する個数は「この辺から、このグループへ置いた要素の数」です。共有メモリとは別に共有料金を表せます。
+`activation(w)` は個数0で0、1以上で一律 $w$ を返す `CountCost` です。`local_cost` に設定したので、入力する個数は「この辺から、このグループへ置いた要素の数」です。共有メモリとは別に共有料金を表せます。
 
 1本の辺が2グループを使えば、グループ0で2、グループ1で5を払い、その辺だけで7です。ここでは容量によって各ペアが別々のグループにまとまるため、辺2本で2と5を一度ずつ払い、合計7になります。
 
@@ -708,7 +668,7 @@ int main() {
 ファイル：`examples/example12.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -722,11 +682,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -743,7 +699,7 @@ int main() {
 ファイル：`examples/example13.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -760,11 +716,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -786,7 +738,7 @@ int main() {
 ファイル：`examples/example14.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -803,11 +755,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -830,7 +778,7 @@ int main() {
 ファイル：`examples/example15.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -852,11 +800,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -881,7 +825,7 @@ int main() {
 ファイル：`examples/example16.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -899,11 +843,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -915,9 +855,9 @@ int main() {
 | `local_cost = linear(1)` | 各グループで、この辺の要素1個につき費用1 |
 | `span_cost = cut(2)` | 2グループ以上へ広がった場合に一度だけ費用2 |
 
-`lookup` は個数に対応する表をそのまま費用に使います。負の費用は報酬です。2個を同じグループに置けば、報酬$-9$、処理費用2、分離費用0で、合計$-7$になります。
+`lookup` は個数に対応する表をそのまま費用に使います。負の費用は報酬です。2個を同じグループに置けば、報酬 $-9$、処理費用2、分離費用0で、合計 $-7$ になります。
 
-`linear(w)` は個数$c$に対して $wc$。`cut(w)` は0個・1個では0、2個以上で一律$w$です。`span_cost` の `cut` は「2グループ以上に分かれたか」、`local_cost` の `linear` は「そのグループへ何個置いたか」を見ています。
+`linear(w)` は個数 $c$ に対して $wc$。`cut(w)` は0個・1個では0、2個以上で一律 $w$ です。`span_cost` の `cut` は「2グループ以上に分かれたか」、`local_cost` の `linear` は「そのグループへ何個置いたか」を見ています。
 
 **表の長さは、必須制約で許した個数より短くしてはいけません。** 探索では一時的に制約外の個数も評価するため、この4要素の辺では `selected_cost` と `local_cost` の表に0〜4の5項目が必要です。`max_selected=3` でも4の項目を用意します。`span_cost` の表なら最大は「グループ数と辺の要素数の小さい方」なので、この例では0〜2の3項目です。
 
@@ -930,7 +870,7 @@ int main() {
 ファイル：`examples/example17.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -948,11 +888,7 @@ int main() {
     S solver(p, 7);
     const auto& r = solver.solve({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -968,7 +904,7 @@ int main() {
 
 辺の3要素は各容量2のため最低2グループを使い、最適費用は11です。`CountCost` の呼出し自体は探索ではありません。表を直接参照するので、負の個数や表の範囲外を渡してはいけません。
 
-ここまで出てきた作り方をまとめると、次のとおりです。$w$は渡した費用、$c$は非負の個数です。
+ここまで出てきた作り方をまとめると、次のとおりです。 $w$ は渡した費用、 $c$ は非負の個数です。
 
 | 作り方 | $c=0$ | $c=1$ | $c=2$ | $c=3$ |
 |---|---:|---:|---:|---:|
@@ -987,26 +923,9 @@ int main() {
 ファイル：`examples/example18.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
-
-
-const char* name(S::ViolationKind kind) {
-    using K = S::ViolationKind;
-    switch (kind) {
-        case K::Domain: return "Domain";
-        case K::LoadLower: return "LoadLower";
-        case K::LoadUpper: return "LoadUpper";
-        case K::SpanLower: return "SpanLower";
-        case K::SpanUpper: return "SpanUpper";
-        case K::SelectedLower: return "SelectedLower";
-        case K::SelectedUpper: return "SelectedUpper";
-        case K::LocalLower: return "LocalLower";
-        case K::LocalUpper: return "LocalUpper";
-    }
-    return "unknown";
-}
 
 int main() {
     S::Problem p(4, 2);
@@ -1017,14 +936,10 @@ int main() {
 
     std::vector<int> bad = {1, 1, 1, 1};
     auto a = solver.evaluate(bad);
-    std::cout << std::boolalpha << "bad feasible=" << a.feasible
-              << " cost=" << a.cost << '\n';
-    for (const auto& v : a.violation)
-        std::cout << name(v.kind) << " id=" << v.id << " group=" << v.group
-                  << " resource=" << v.resource << " amount=" << v.amount << '\n';
+    std::cout << "bad " << a << '\n';
     std::vector<int> good = {0, 0, 1, 1};
     auto b = solver.evaluate(good);
-    std::cout << "good feasible=" << b.feasible << " cost=" << b.cost << '\n';
+    std::cout << "good " << b << '\n';
 }
 ```
 
@@ -1039,7 +954,7 @@ int main() {
 
 `good = {0, 0, 1, 1}` は全条件を満たしますが、辺の要素0と2が分かれるため費用5です。費用0の違反解より、費用5の実行可能解を採用すべきです。
 
-`Evaluation` は `cost`、`feasible`、`violation` を持ちます。`violation` は単数形のフィールド名ですが、内容は違反の一覧です。空なら実行可能です。表示用の `name` 関数は列挙値を文字列へ変えているだけで、採点を変更しません。
+`Evaluation` は `cost`、`feasible`、`violation` を持ちます。`violation` は単数形のフィールド名ですが、内容は違反の一覧です。空なら実行可能です。`std::cout << a` で、費用・実行可能性と先頭20件までの違反をまとめて表示できます。違反の種類は `Domain`、`LoadUpper` のような名前で表示されます。`Violation` 1件も同じ出力演算子に対応しています。
 
 | `ViolationKind` | `id` の意味 | `group` | `resource` | `amount` |
 |---|---|---|---|---|
@@ -1060,7 +975,7 @@ int main() {
 ファイル：`examples/example19.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1076,11 +991,7 @@ int main() {
               << "initial feasible=" << solver.evaluate(initial).feasible << '\n';
     const auto& r = solver.improve(initial, {20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1099,7 +1010,7 @@ int main() {
 ファイル：`examples/example20.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1113,11 +1024,7 @@ int main() {
     std::vector<int> initial = {0, 0, 1, 1};
     const auto& r = solver.improve(initial, {20'000}, std::vector<int>{1, 2});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 
     assert(r.assignment[0] == initial[0] && r.assignment[3] == initial[3]);
     const auto& held = solver.improve(r.assignment, {0}, std::vector<int>{});
@@ -1146,7 +1053,7 @@ int main() {
 ファイル：`examples/example21.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1164,13 +1071,8 @@ int main() {
     const auto& r = solver.result();
     std::cout << "saved cost=" << saved.cost << '\n';
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 
-    std::cout << "iterations=" << r.iterations << " elapsed_us=" << r.elapsed_us << '\n';
     const auto& synced = solver.resume({0});
     std::cout << "zero-budget iterations=" << synced.iterations << '\n';
 }
@@ -1203,7 +1105,7 @@ int main() {
 ファイル：`examples/example22.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1225,11 +1127,7 @@ int main() {
               << solver.evaluate(saved.assignment).cost << '\n';
     const auto& r = solver.resume({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1256,7 +1154,7 @@ setter直後でも `evaluate(saved.assignment)` は新しい問題を使って�
 ファイル：`examples/example23.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1271,11 +1169,7 @@ int main() {
     solver.set_hyperedge(e, p.hyperedges[e]);
     const auto& r = solver.resume({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1292,7 +1186,7 @@ int main() {
 ファイル：`examples/example24.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1306,18 +1200,12 @@ int main() {
     p.vertices[0].allowed_groups = std::vector<int>{1};
     solver.set_vertex(0, p.vertices[0]);
     auto conflict = solver.resume({0});
-    std::cout << std::boolalpha << "scope_conflict=" << conflict.scope_conflict
-              << " feasible=" << conflict.feasible
-              << " kept=" << conflict.assignment[0] << '\n';
+    std::cout << "after update: " << conflict << '\n';
     auto repaired = conflict.assignment;
     repaired[0] = 1;
     const auto& r = solver.improve(repaired, {20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1336,7 +1224,7 @@ int main() {
 ファイル：`examples/example25.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1354,11 +1242,7 @@ int main() {
     solver.set_seed(7);
     const auto& r = solver.resume({20'000});
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1377,7 +1261,7 @@ int main() {
 ファイル：`examples/example26.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1394,11 +1278,7 @@ int main() {
     options.annealing = false;
     const auto& r = solver.improve(initial, options);
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1422,7 +1302,7 @@ int main() {
 ファイル：`examples/example27.cpp`
 
 ```cpp
-#include "hypergraph_partitioner_v07.hpp"
+#include "hypergraph_partitioner_v08.hpp"
 
 using S = HypergraphPartitioner;
 
@@ -1453,11 +1333,7 @@ int main() {
     }
     const auto& r = *best;
 
-    std::cout << std::boolalpha << "feasible=" << r.feasible
-              << " cost=" << r.cost << '\n';
-    std::cout << "assignment:";
-    for (int k : r.assignment) std::cout << ' ' << k;
-    std::cout << '\n';
+    std::cout << r << '\n';
 }
 ```
 
@@ -1546,10 +1422,29 @@ int main() {
 | `set_hyperedge(id, value)` | 辺設定全体を置換 | 23 |
 | `reset_problem(problem)` | 寸法を含め問題全体を交換し、探索状態を破棄 | 25 |
 | `set_seed(seed)` | 乱数だけを初期化 | 21、25 |
+| `operator<<(ostream&, const Result&)` | 探索結果を項目名付きで出力 | 01 |
+| `operator<<(ostream&, const Evaluation&)` | 採点と違反一覧を出力 | 18 |
+| `operator<<(ostream&, const Violation&)` | 違反1件を名前・場所・量付きで出力 | 18 |
 
 `evaluate` と初期割当の引数は `std::span<const int>` です。長さを持つ連続配列の参照であり、例の `std::vector<int>` のほか `std::array<int, N>` なども渡せます。部分範囲の型は `optional<vector<int>>` です。省略、明示的な空配列、一部の番号の指定を区別します。
 
-### 4.4　実際の問題へ移すときの確認
+### 4.4　デバッグ出力の使い方
+
+`solve`、`improve`、`resume`、`result` が返す `Result` と、`evaluate` が返す `Evaluation` は、そのまま `cout` や `cerr` に渡せます。変数に保存せず、`std::cerr << solver.solve({20'000}) << '\n';` と書くこともできます。
+
+`Evaluation` の表示例は次のとおりです。
+
+```text
+Evaluation{feasible=false, cost=0, violation=[Domain{id=0, group=1, resource=-1, amount=1}, LoadUpper{id=1, group=1, resource=0, amount=2}]}
+```
+
+`Result` は先頭が `Result{` になり、同じ評価項目に続けて `assignment`、`scope_conflict`、`iterations`、`elapsed_us` が加わります。`Violation` 単独なら、上の `Domain{...}` などの1件分を出力します。
+
+配列はそれぞれ先頭20件までで、超過分は `... (+省略件数)` と表示します。例えば25要素の割当なら末尾は `... (+5)]` です。空配列は `[]`、ちょうど20件なら省略表示は付きません。全件が必要なら、元の `assignment` や `violation` を参照します。
+
+真偽値は常に `true/false` です。数値は呼出し側のストリームの精度・数値書式に従い、演算子自体はその設定を変更しません。演算子は改行を付けず、明示的なフラッシュも行いません。必要な改行を呼出し側で付けます。戻り値は渡したストリームの参照で、他の出力と連結できます。
+
+### 4.5　実際の問題へ移すときの確認
 
 1. 要素を「仕事そのもの」とするか「候補方式」とするかを先に決める。
 2. 資源の単位を決め、仕事単独の負荷と共有物の負荷を分ける。
@@ -1562,7 +1457,7 @@ int main() {
 
 ## 付録A　ライブラリ実装：全体の流れ
 
-ここからは利用方法ではなく、v07の内部実装を扱います。公開APIだけで利用する場合は後回しにして構いません。
+ここからは利用方法ではなく、v08の内部実装を扱います。公開APIだけで利用する場合は後回しにして構いません。
 
 大枠は「初期割当を用意し、小さな変更を繰り返してよい割当を保持する」方式です。組込みの厳密解法、分割・縮約を繰り返す多段階方式、自動マルチスタートはありません。
 
@@ -1609,7 +1504,7 @@ int main() {
 | 1 | 0、1 | 添字1〜2 |
 | 2 | 1 | 添字3だけ |
 
-このとき `incidence_` は `{0, 0, 1, 1}`、`offsets_` は `{0, 1, 3, 4}` です。要素$v$の範囲は `offsets_[v]` 以上 `offsets_[v+1]` 未満です。辺番号順に作るため、各要素の辺一覧も整列済みになります。
+このとき `incidence_` は `{0, 0, 1, 1}`、`offsets_` は `{0, 1, 3, 4}` です。要素 $v$ の範囲は `offsets_[v]` 以上 `offsets_[v+1]` 未満です。辺番号順に作るため、各要素の辺一覧も整列済みになります。
 
 費用や容量だけの変更では、この所属関係は変わりません。索引を作り直すのは、最初と、`set_hyperedge` で所属が変わった場合、問題全体を交換した場合です。
 
@@ -1659,11 +1554,11 @@ int main() {
 
 ### C.3　資源の単位を揃えて違反量を比較する
 
-CPUとメモリでは数値の桁が異なる場合があります。容量違反を比較する内部尺度として、資源$r$の代表単位を次のように作ります。
+CPUとメモリでは数値の桁が異なる場合があります。容量違反を比較する内部尺度として、資源 $r$ の代表単位を次のように作ります。
 
 $$u_ {r}=\max\left(1,\frac{\sum_ {v=0}^{N-1}\ell^{\mathrm{default}}_ {v,r}}{\max(1,N)}\right)$$
 
-ここで $u_ {r}$ は比較用の単位、$\ell^{\mathrm{default}}_ {v,r}$ は `Vertex.load[r]` です。配置先別の上書き値や共有負荷を平均に含めるわけではありません。容量違反は元の違反量を $u_ {r}$ で割り、辺の個数違反と配置先違反は個数のまま加えます。この合計を以下では $V(a)$ と書きます。
+ここで $u_ {r}$ は比較用の単位、 $\ell^{\mathrm{default}}_ {v,r}$ は `Vertex.load[r]` です。配置先別の上書き値や共有負荷を平均に含めるわけではありません。容量違反は元の違反量を $u_ {r}$ で割り、辺の個数違反と配置先違反は個数のまま加えます。この合計を以下では $V(a)$ と書きます。
 
 この正規化は内部でどちらの違反解を試すかの基準です。入力の容量、元の目的関数、`Violation.amount` の単位は変更しません。
 
@@ -1742,7 +1637,7 @@ CSR索引で、その要素が関係する辺だけをたどります。各辺�
 
 要素負荷と共有負荷の差をグループごとに全て足してから、開設費、必須上下限、`LoadPenalty` を計算します。
 
-例えば $x^2$ 型の費用がある場合、同じ$x$を基準に計算した「1増やす差」を2倍しても、$x$を2増やす差にはなりません。変更全体を合算した負荷で一度採点することで、この非線形性を正しく扱います。
+例えば $x^2$ 型の費用がある場合、同じ $x$ を基準に計算した「1増やす差」を2倍しても、 $x$ を2増やす差にはなりません。変更全体を合算した負荷で一度採点することで、この非線形性を正しく扱います。
 
 ### F.5　採用した変更だけを確定する
 
@@ -1765,7 +1660,7 @@ $$\Phi(a)=C(a)+\lambda V(a),\qquad C(a)=J(a)-C_ {0}$$
 | $V(a)$ | 付録Cの正規化した違反量の合計 |
 | $\lambda$ | 違反をどれくらい重く見るかを決める正の重み |
 
-公開する `Result.cost` は $J(a)$ であり、$\Phi(a)$ ではありません。また、候補の受入れと最良解の保存は別の比較です。現在解では費用と違反を交換条件にして移動できても、保存する最良解では実行可能性を優先します。
+公開する `Result.cost` は $J(a)$ であり、 $\Phi(a)$ ではありません。また、候補の受入れと最良解の保存は別の比較です。現在解では費用と違反を交換条件にして移動できても、保存する最良解では実行可能性を優先します。
 
 費用の代表的な大きさを $\sigma$ とします。内部では、0でない費用係数の絶対値などの平均を使います。個数表では隣り合う項目の差、配置先費用では既定費用との差も対象です。全て0なら $\sigma=1$ とします。配置先別の個数費用や負荷費用の係数、開設費も含みます。定数項は含めません。
 
@@ -1781,11 +1676,11 @@ $$\Phi(a)=C(a)+\lambda V(a),\qquad C(a)=J(a)-C_ {0}$$
 
 ### G.2　焼きなましと温度
 
-候補の内部評価から現在の内部評価を引いた値を $\Delta$ とします。$\Delta\leq0$ なら受け入れます。悪化する候補は、`annealing=true` の場合に次の確率で受け入れます。
+候補の内部評価から現在の内部評価を引いた値を $\Delta$ とします。 $\Delta\leq0$ なら受け入れます。悪化する候補は、`annealing=true` の場合に次の確率で受け入れます。
 
 $$p=\exp\left(-\frac{\Delta}{T_ {\mathrm{eff}}}\right)$$
 
-$p$は受入れ確率、$\exp(x)$は自然対数の底を使う指数関数、$T_ {\mathrm{eff}}$は有効温度です。温度が高いと悪化する変更も試しやすく、低いと試しにくくなります。例えば $\Delta/T_ {\mathrm{eff}}=1$ なら、確率は約0.37です。
+$p$ は受入れ確率、 $\exp(x)$ は自然対数の底を使う指数関数、 $T_ {\mathrm{eff}}$ は有効温度です。温度が高いと悪化する変更も試しやすく、低いと試しにくくなります。例えば $\Delta/T_ {\mathrm{eff}}=1$ なら、確率は約0.37です。
 
 時間予算のうち経過した割合を $\rho$ とし、冷却係数を $h=0.01^{\rho}$ とします。通常の温度は $T=\sigma h$。まだ実行可能な最良解を得ていない間は、有効温度に $\lambda h$ を追加します。つまりその間は $T_ {\mathrm{eff}}=T+\lambda h$、実行可能解を保存した後は $T_ {\mathrm{eff}}=T$ です。
 
@@ -1819,7 +1714,7 @@ setterは変更を記録し、次の `solve`、`improve`、`resume` で同期し
 
 ## 付録I　計算量を読むための目安
 
-以下では $P=\sum_ {e=0}^{M-1}\lvert T_ {e}\rvert$ を、全ての辺に含まれる要素数の合計とします。同じ要素が2本の辺に入れば2回数えます。$L$ は負荷配列・例外設定・費用表を含む入力全体の大きさです。
+以下では $P=\sum_ {e=0}^{M-1}\lvert T_ {e}\rvert$ を、全ての辺に含まれる要素数の合計とします。同じ要素が2本の辺に入れば2回数えます。 $L$ は負荷配列・例外設定・費用表を含む入力全体の大きさです。
 
 | 処理 | 主に効く量 |
 |---|---|
@@ -1838,10 +1733,10 @@ setterは変更を記録し、次の `solve`、`improve`、`resume` で同期し
 
 ## 付録J　検証と再実行
 
-同梱ヘッダは本書が対象にしたv07そのものです。SHA-256は次の値です。
+同梱ヘッダは本書が対象にしたv08そのものです。SHA-256は次の値です。
 
 ```text
-1895984246454ff10eb42b0d3eafe6fd6148d4f7537ab2c9c313f531adb9827b
+5b720ad86a44d4fa2b06aa10842c22ead2cc93a587cde1b6cd7fb8debf055ac4
 ```
 
 コード例はGCC 13.3.0のC++20・C++23で確認しています。本文の27個のC++コードブロックと同梱の27ソースを照合し、それぞれコンパイル・実行しています。診断値、費用関数の手計算値、空の可動範囲、条件変更時の範囲衝突なども確認対象です。実際の標準出力と結果は `validation/c++20.json`、`validation/c++23.json` に収録しています。一般の入力に対する解品質を測るベンチマークではありません。
@@ -1859,7 +1754,7 @@ python3 run_examples.py --standard c++23
 
 ## 参考資料
 
-- 対象実装：同梱の `hypergraph_partitioner_v07.hpp`。公開仕様と実装の説明はこのソースに基づく。
+- 対象実装：同梱の `hypergraph_partitioner_v08.hpp`。公開仕様と実装の説明はこのソースに基づく。
 - [OR-Tools — Assignment as a Minimum Cost Flow Problem](https://developers.google.com/optimization/flow/assignment_min_cost_flow)：割当を最小費用流で扱う公式例。
 - [Kolmogorov and Zabih — What Energy Functions Can Be Minimized via Graph Cuts?](https://www.microsoft.com/en-us/research/publication/what-energy-functions-can-be-minimized-via-graph-cuts/)：グラフカットで最小化できる費用の条件。
 - [KaHyPar公式サイト](https://kahypar.org/)：ハイパーグラフ分割とcut-net・connectivityの目的関数。

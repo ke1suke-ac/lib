@@ -50,7 +50,7 @@ g++ -std=c++20 -O2 -Wall -Wextra -pedantic main.cpp -o main
 | 記号 | 意味 |
 |---|---|
 | $K$ | 有効な要求の集合。`active=false` の要求は含めない |
-| $K_{\mathrm{optional}}$ | $K$ のうち任意要求の集合 |
+| $K_ {\mathrm{optional}}$ | $K$ のうち任意要求の集合 |
 | $k$ | 要求の番号。和の下に $k\in K$ とあれば、対象の全要求について足す |
 | $R$ | 資源の集合。ここでの数式の $R$ は、コード例の型の別名 `R` とは別の記号 |
 | $r$ | 資源の番号 |
@@ -66,34 +66,34 @@ g++ -std=c++20 -O2 -Wall -Wextra -pedantic main.cpp -o main
 | $t_ {kv}$ | 要求 $k$ が頂点 $v$ を使うときの、倍率適用前の費用。標準では `Vertex::cost` |
 | $L_ {r}$ | 資源 $r$ の、背景使用を含めた全体使用量 |
 | $f_ {r}(L_ {r})$ | 資源 $r$ の全体使用量に対する費用。標準では0 |
-| $C_{\mathrm{reject}}$ | 未接続の任意要求に対する費用の合計 |
-| $C_{\mathrm{route}}$ | 接続した全要求の経路費用の合計 |
-| $C_{\mathrm{resource}}$ | 全資源の費用の合計 |
+| $C_ {\mathrm{reject}}$ | 未接続の任意要求に対する費用の合計 |
+| $C_ {\mathrm{route}}$ | 接続した全要求の経路費用の合計 |
+| $C_ {\mathrm{resource}}$ | 全資源の費用の合計 |
 | $J$ | 3種類の費用を足した値。和の目的で小さくする値 |
 
 記号 $\sum$ は「指定した対象を全部足す」という意味です。例えば、接続した2件の経路費用が2と5なら、その和は7です。
 
-$$C_{\mathrm{reject}}=\sum_{k\in K_{\mathrm{optional}}}(1-z_ {k})p_ {k}$$
+$$C_ {\mathrm{reject}}=\sum_ {k\in K_ {\mathrm{optional}}}(1-z_ {k})p_ {k}$$
 
 接続すれば $z_ {k}=1$ なので $(1-z_ {k})p_ {k}=0$、断れば $z_ {k}=0$ なので $p_ {k}$ を払います。必須要求の未接続は費用を払えば許されるものではなく、制約違反です。
 
-$$C_{\mathrm{route}}=\sum_{k\in K,\ z_ {k}=1}s_ {k}\left(\sum_{a\in A(P_ {k})}c_ {ka}+\sum_{v\in V(P_ {k})}t_ {kv}\right)$$
+$$C_ {\mathrm{route}}=\sum_ {k\in K, z_ {k}=1}s_ {k}\left(\sum_ {a\in A(P_ {k})}c_ {ka}+\sum_ {v\in V(P_ {k})}t_ {kv}\right)$$
 
 各経路の辺費用と頂点費用を足し、その要求の倍率を掛けます。**需要量は費用に自動では掛かりません。** 荷物1単位ごとの運賃にしたい場合などは、利用者が `cost_scale` を設定します。
 
-$$C_{\mathrm{resource}}=\sum_{r\in R}f_ {r}(L_ {r})$$
+$$C_ {\mathrm{resource}}=\sum_ {r\in R}f_ {r}(L_ {r})$$
 
 資源費用は、要求ごとの使用量を足した後に資源ごとに1回計算します。例えば、使用量の2乗の料金なら、2要求が1ずつ使った場合は $1^2+1^2=2$ ではなく $(1+1)^2=4$ です。
 
 **既定の目的 `PenaltyPlusCost`** は、次の和を最小にします。
 
-$$\min J=C_{\mathrm{reject}}+C_{\mathrm{route}}+C_{\mathrm{resource}}$$
+$$\min J=C_ {\mathrm{reject}}+C_ {\mathrm{route}}+C_ {\mathrm{resource}}$$
 
 例えば断る費用3、接続費用5、資源費用0の任意要求なら、断る方がこの目的では安くなります。
 
 **もう1つの目的 `PenaltyThenCost`** は、次の組を**辞書順**で最小にします。
 
-$$\min_{\mathrm{lex}}\left(C_{\mathrm{reject}},\ C_{\mathrm{route}}+C_{\mathrm{resource}}\right)$$
+$$\min_ {\mathrm{lex}}\left(C_ {\mathrm{reject}}, C_ {\mathrm{route}}+C_ {\mathrm{resource}}\right)$$
 
 `lex` は辞書順という比較方法の印です。まず左側を比べ、小さい方を選びます。左側が等しい場合だけ右側を比べます。この目的なら、断る費用3を0にできる接続が先に評価され、接続費用5との交換条件にはしません。重み付きの未接続費用を比べるので、必ずしも接続件数の最大化ではありません。
 
@@ -112,9 +112,9 @@ $$\min_{\mathrm{lex}}\left(C_{\mathrm{reject}},\ C_{\mathrm{route}}+C_{\mathrm{r
 | $U_ {r}$ | 資源 $r$ の全体容量 `capacity`。有限の場合の非負整数 |
 | $H_ {kr}$ | 要求 $k$ に指定した資源 $r$ の個別上限 `LocalLimit::upper`。指定がある場合だけ使う |
 
-$$u_ {kr}=\begin{cases}\displaystyle\sum_{o\in O_ {kr}(P_ {k})}(\alpha_ {o}d_ {k}+\beta_ {o})&z_ {k}=1\\0&z_ {k}=0\end{cases}$$
+$$u_ {kr}=\begin{cases}\displaystyle\sum_ {o\in O_ {kr}(P_ {k})}(\alpha_ {o}d_ {k}+\beta_ {o})&z_ {k}=1\cr 0&z_ {k}=0\end{cases}$$
 
-$$L_ {r}=B_ {r}+\sum_{k\in K}u_ {kr}$$
+$$L_ {r}=B_ {r}+\sum_ {k\in K}u_ {kr}$$
 
 有限容量の資源は $L_ {r}\le U_ {r}$ を満たします。APIで容量を `-1` にした資源にはこの全体上限がありません。個別上限を指定した組については $u_ {kr}\le H_ {kr}$ を満たします。**個別上限には背景使用や他要求の消費を含めません。**
 
@@ -483,8 +483,8 @@ python3 tools/check_examples.py --jobs 2
 | 11 | 移動のない作業と、端点の資源消費を扱う | Request::consume_endpoints、需要0、source=target、空の接続経路 |
 | 12 | 管理対象外の利用分を差し引く | Resource::background_load、全体と個別の集計範囲 |
 | 13 | 予約済み経路・不採用の決定を固定する | Request::fixed_route、StopReason::FixedConflict、NoMovableRequests、refresh、resume |
-| 14 | 車種・利用者ごとに通行条件や料金を変える | DefaultModel、arc_cost、vertex_cost、nullopt、make_solver<Model> |
-| 15 | 混むほど高くなる料金と料金改定 | resource_cost、Solver<Model>、set_model |
+| 14 | 車種・利用者ごとに通行条件や料金を変える | DefaultModel、arc_cost、vertex_cost、nullopt、make_solver\<Model\> |
+| 15 | 混むほど高くなる料金と料金改定 | resource_cost、Solver\<Model\>、set_model |
 | 16 | 設備を1回でも使うと開設費がかかる | 段差のあるresource_cost、平行辺 |
 | 17 | 自作の解を検査し、問題箇所を特定する | evaluate、Evaluation全診断配列、LimitViolation、Summary::value |
 | 18 | 既存の配送案を初期解にして改善する | improve、Solutionの末尾補完 |
@@ -493,7 +493,7 @@ python3 tools/check_examples.py --jobs 2
 | 21 | ターンごとに通行止めや依頼を更新する | Arc/Vertex::enabled、Arc::cost、Request::active、refreshとresumeの組み合わせ |
 | 22 | 新しい地点や道路を追加して旧解を引き継ぐ | Solver<>、Problem::vertices、reset、IDを保ったimprove |
 | 23 | 外部の料金表を参照するモデルを更新する | 参照を持つModel、外部変更時のrefresh |
-| 24 | 小数の距離や料金を費用にする | CapacitatedRouter<double>、ストリームの数値書式 |
+| 24 | 小数の距離や料金を費用にする | CapacitatedRouter\<double\>、ストリームの数値書式 |
 | 25 | 時刻を頂点にして、便や装置の時間枠を割り当てる | 時刻展開グラフ、時刻別容量、待機辺 |
 | 26 | 各要求が1回だけ使える特急券を表す | 状態展開グラフ、全体制約と個別の履歴条件 |
 | 27 | 作業を担当者へ割り当てる | 割当の経路化、要求別費用表、容量による担当数上限 |

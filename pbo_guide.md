@@ -28,7 +28,7 @@ if (result.evaluation.feasible()) {
 
 | 表現 | 意味・例 |
 |---|---|
-| `profit[i]` | 変数iを1にする正負の利益 |
+| `profit[i]` | 変数 $i$ を1にする正負の利益 |
 | `constant` | 目的値に常に加える整数定数 |
 | `add_le(terms, upper)` | 符号付き係数の行和がupper以下 |
 | `add_ge(terms, lower)` | 行和がlower以上 |
@@ -50,7 +50,7 @@ if (result.evaluation.feasible()) {
 
 `PboResult` は `x`、`evaluation`、今回の探索量`iterations`、今回の`elapsed_us`を持ちます。返却されるのはsolver内部へのconst参照です。次の非const操作をまたいで保持するときは、`auto saved = solver.solve(param);`のようにコピーします。
 
-`evaluation`には整数の`objective`、`violated_hard_rows`、`violated_fixed_variables`があります。`feasible()`は両方の違反数が0かを返します。`solver.evaluate(x)`は探索と独立した全評価で、xを補正しません。モデルのsetterを呼んだ直後にも新しいモデルで評価できます。
+`evaluation`には整数の`objective`、`violated_hard_rows`、`violated_fixed_variables`があります。`feasible()`は両方の違反数が0かを返します。`solver.evaluate(x)`は探索と独立した全評価で、 $x$ を補正しません。モデルのsetterを呼んだ直後にも新しいモデルで評価できます。
 
 `solve`へ渡した初期候補が恒久固定に一致しなければ、固定値へ補正します。
 
@@ -101,11 +101,11 @@ auto local = solver.improve(previous.x, free_variables, param);
 
 | 操作 | 利用場面と計算量 |
 |---|---|
-| `set_profit(i, value)`、`set_constant(value)` | 報酬変化、各O(1) |
-| `set_fixed(i, -1/0/1)` | 確定した選択、解除、O(1) |
-| `set_row_bounds(row, lower, upper)` | 容量・需要変化、O(1) |
-| `set_row_penalty(row, kind, weight)` | 必須・ソフトの切替や重み変化、O(1) |
-| `set_coefficient(row, var, value)` | 既存項の変更、行長kに対してO(log k) |
+| `set_profit(i, value)`、`set_constant(value)` | 報酬変化、各 $O(1)$ |
+| `set_fixed(i, -1/0/1)` | 確定した選択、解除、 $O(1)$ |
+| `set_row_bounds(row, lower, upper)` | 容量・需要変化、 $O(1)$ |
+| `set_row_penalty(row, kind, weight)` | 必須・ソフトの切替や重み変化、 $O(1)$ |
+| `set_coefficient(row, var, value)` | 既存項の変更、行長 $k$ に対して $O(\log k)$ |
 | `rebuild(problem, keep_solution)` | 項・行の追加削除、変数数の変更、構築と同じ計算量 |
 
 setter後の次の探索では、現在解と保存解を新しいモデルで全評価します。setterをまとめて呼べば、そのたびに全評価することはありません。恒久固定の変更は候補に反映します。変更前の目的値をそのまま比較しません。
@@ -138,7 +138,7 @@ param.deadline = global_deadline; // 複数ターン・呼出しに共通の締�
 
 ホットパスで`long double`、`__int128`は使いません。例外の明示的なthrowはありません。入力の基本的な前提違反はassertで検出します。標準コンテナの確保失敗は標準ライブラリの動作に従います。
 
-必要メモリは変数数n、行数m、正規化後の項数Kに対してO(n+m+K)です。構築は行ごとの項のソートを含み、O(n+m+Σ k log k)です。`evaluate`とモデル更新後の再評価はO(n+m+K)です。1変数の反転はその変数が現れる項数に比例します。探索時間はモデルと指定予算に依存します。
+必要メモリは変数数 $n$、行数 $m$、正規化後の項数 $K$ に対して $O(n+m+K)$ です。構築は行ごとの項のソートを含み、 $O(n+m+\sum k\log k)$ です。`evaluate`とモデル更新後の再評価は $O(n+m+K)$ です。1変数の反転はその変数が現れる項数に比例します。探索時間はモデルと指定予算に依存します。
 
 係数・行IDは変数ごとに連続した別配列にも保持します。列方向の配列はこの環境の型サイズで1項あたり12バイトを使い、係数setterは行側と列側を同時に更新します。内部の省略境界は整数の最小・最大値で表し、違反量は差を取る前にmax/minで計算します。公開APIでは引き続き`std::nullopt`を使います。
 

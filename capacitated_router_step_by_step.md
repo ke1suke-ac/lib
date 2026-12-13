@@ -59,12 +59,12 @@
 |---|---|---|
 | $K$ | 有効な要求の集合 | `active=true` の要求 |
 | $k$ | 要求の番号 | `requests[k]` |
-| $\mathcal R$、$r$ | 資源全体の集合と、その番号 | `resources[r]` |
+| $\mathcal R$、 $r$ | 資源全体の集合と、その番号 | `resources[r]` |
 | $z_ {k}$ | 接続するなら1、見送るなら0 | `routes[k].connected` |
 | $P_ {k}$ | 接続する要求に選んだ単純路 | `routes[k].arcs` とその通過頂点 |
 | $A(P_ {k})$ | 経路に含まれる有向辺の集合 | 経路の辺ID列 |
 | $V(P_ {k})$ | 経路に含まれる頂点の集合 | 出発点と目的地も含む |
-| $a$、$v$ | 辺番号、頂点番号 | `arcs[a]`、`vertices[v]` |
+| $a$、 $v$ | 辺番号、頂点番号 | `arcs[a]`、`vertices[v]` |
 | $d_ {k}$ | 要求の量 | `demand` |
 | $s_ {k}$ | 経路費用に掛ける倍率 | `cost_scale` |
 | $p_ {k}$ | 任意要求を見送ったときの損失 | `reject_cost` |
@@ -93,7 +93,7 @@
 
 $$u_ {kr}=\sum_ {o\in O_ {kr}(P_ {k})}(\alpha_ {o}d_ {k}+\beta_ {o})$$
 
-記号 $\sum$ は「該当するものを全部足す」という意味です。未接続なら上の経路を使わず、$u_ {kr}=0$ とします。`consume_endpoints=false` の場合は、出発点と目的地に付いた頂点の消費指定を集計から外します。頂点費用は外しません。
+記号 $\sum$ は「該当するものを全部足す」という意味です。未接続なら上の経路を使わず、 $u_ {kr}=0$ とします。`consume_endpoints=false` の場合は、出発点と目的地に付いた頂点の消費指定を集計から外します。頂点費用は外しません。
 
 $$L_ {r}=B_ {r}+\sum_ {k\in K}u_ {kr},\qquad L_ {r}\le U_ {r},\qquad u_ {kr}\le H_ {kr}$$
 
@@ -113,9 +113,9 @@ $$L_ {r}=B_ {r}+\sum_ {k\in K}u_ {kr},\qquad L_ {r}\le U_ {r},\qquad u_ {kr}\le 
 | $C_ {\mathrm{resource}}$ | 全資源の費用の合計 | `Value::resource_cost` |
 | $J$ | 3つを足した総費用 | `Value::total()` |
 
-$$C_ {\mathrm{reject}}=\sum_ {k\in K,\ k\text{ is optional}}(1-z_ {k})p_ {k}$$
+$$C_ {\mathrm{reject}}=\sum_ {k\in K, k\text{ is optional}}(1-z_ {k})p_ {k}$$
 
-$$C_ {\mathrm{route}}=\sum_ {k\in K,\ z_ {k}=1}s_ {k}\left(\sum_ {a\in A(P_ {k})}c_ {ka}+\sum_ {v\in V(P_ {k})}t_ {kv}\right)$$
+$$C_ {\mathrm{route}}=\sum_ {k\in K, z_ {k}=1}s_ {k}\left(\sum_ {a\in A(P_ {k})}c_ {ka}+\sum_ {v\in V(P_ {k})}t_ {kv}\right)$$
 
 $$C_ {\mathrm{resource}}=\sum_ {r\in\mathcal R}f_ {r}(L_ {r}),\qquad \min J=\min\left(C_ {\mathrm{reject}}+C_ {\mathrm{route}}+C_ {\mathrm{resource}}\right)$$
 
@@ -129,7 +129,7 @@ $$C_ {\mathrm{resource}}=\sum_ {r\in\mathcal R}f_ {r}(L_ {r}),\qquad \min J=\min
 
 もう1つの `PenaltyThenCost` では、次の組を小さくします。
 
-$$\min_ {\mathrm{lex}}\left(C_ {\mathrm{reject}},\ C_ {\mathrm{route}}+C_ {\mathrm{resource}}\right)$$
+$$\min_ {\mathrm{lex}}\left(C_ {\mathrm{reject}}, C_ {\mathrm{route}}+C_ {\mathrm{resource}}\right)$$
 
 `lex` は**辞書式の順番**という意味です。まず左側だけを比べ、小さい方を選びます。左側が等しいときだけ右側を比べます。
 
@@ -1825,7 +1825,7 @@ Evaluation{summary=Summary{feasible=true, value=Value{reject_cost=0, route_cost=
 
 $$q=\exp(-\Delta/T)$$
 
-ここで $q$ は悪化候補を受け入れる確率、$\Delta$ は内部評価で測った悪化量、$T$ は温度と呼ぶ正の調整値です。`exp` は指数関数です。$\Delta$ が大きいほど採用しにくく、$T$ が高いほど悪化を許しやすくなります。
+ここで $q$ は悪化候補を受け入れる確率、 $\Delta$ は内部評価で測った悪化量、 $T$ は温度と呼ぶ正の調整値です。`exp` は指数関数です。 $\Delta$ が大きいほど採用しにくく、 $T$ が高いほど悪化を許しやすくなります。
 
 内部評価は、必須未接続の件数、制約違反の有無と大きさ、目的値を段階的に見ます。受理確率の悪化量もこの段階に応じて決めます。したがって、常に「総費用の差だけ」を式に代入しているわけではありません。
 
@@ -1855,7 +1855,7 @@ IDは `int`、容量・消費・要求量は `int64_t` を前提とします。�
 
 ### 32.10 再利用の効き方と計算量
 
-ここで $n$ は頂点数、$m$ は有向辺数、$r$ は資源数、$k$ は要求数、$u$ は入力全体の消費・上限指定数、$h$ は経路集計で調べる頂点・辺・消費指定等の作業量です。$O(\cdot)$ は、入力が大きくなったときに処理量がどう増えるかを表す記号です。
+ここで $n$ は頂点数、 $m$ は有向辺数、 $r$ は資源数、 $k$ は要求数、 $u$ は入力全体の消費・上限指定数、 $h$ は経路集計で調べる頂点・辺・消費指定等の作業量です。 $O(\cdot)$ は、入力が大きくなったときに処理量がどう増えるかを表す記号です。
 
 | 処理 | おおよその増え方・注意 |
 |---|---|

@@ -380,7 +380,7 @@ copy single・multiの結果は`best_state`です。delta singleの`path`はActi
 
 `found`は有効解の有無です。全9種類で`completed_max_turn`は、不正でない最大turn到着候補を生成できたかを表します。最適性や全候補展開の保証ではありません。有効な初期costで初期状態だけを扱う`max_turn=0`も最大turn到達です。`max_turn_is_answer=false`なら、最大turnへ達しても`found=false`になり得ます。`best_cost`や`best_state`、`path`を解として使う前に、`found`を確認してください。
 
-sub版では、有効解がturn途中でも返ります。`best_turn`、`best_sub_step`、`best_depth`で位置を確認できます。delta subの`turn_offsets`は、found=falseなら空、found=trueなら先頭0を持ちます。完了したturn tのAction区間は`[turn_offsets[t], turn_offsets[t + 1])`です。`turn_offsets.back()`から`path.size()`までが残っていれば、そこは未完了turn内の末尾です。
+sub版では、有効解がturn途中でも返ります。`best_turn`、`best_sub_step`、`best_depth`で位置を確認できます。delta subの`turn_offsets`は、found=falseなら空、found=trueなら先頭0を持ちます。完了したturn $t$ のAction区間は`[turn_offsets[t], turn_offsets[t + 1])`です。`turn_offsets.back()`から`path.size()`までが残っていれば、そこは未完了turn内の末尾です。
 
 ### 2.8 時間制限と打ち切り
 
@@ -413,7 +413,7 @@ param.time_check_interval = 1;     // 各expand終了後に時間を確認しま
 
 各turn開始時の予算は`max(0, 全体予算 - 経過時間) / (max_turn - turn)`です。内部ではマイクロ秒の整数で計算し、端数は切り捨てます。1マイクロ秒未満の配分は0になり、そのturnの締切へ直ちに到達したものとして扱います。時間制限なしの指定とは区別されます。最終turnは展開しないので予算を配分せず、`max_turn=0`でも除算しません。
 
-例えば全体1,000ms・10turnで最初が50msで終われば、次の予算は950/9、約105.6msです。最初に150msかかれば850/9、約94.4msになります。予算はそのturnの途中では再計算せず、Sub層を進めても締切は延長しません。候補を全て展開し終えたら、予算が余っていても次へ進みます。
+例えば全体1,000ms・10turnで最初が50msで終われば、次の予算は $950/9$、約105.6msです。最初に150msかかれば $850/9$、約94.4msになります。予算はそのturnの途中では再計算せず、Sub層を進めても締切は延長しません。候補を全て展開し終えたら、予算が余っていても次へ進みます。
 
 turn期限到達後は、singleでは次turn候補、multiでは現在より先のいずれかの到着turnの候補、subでは次turnの開始候補があれば、そのturnの残りの展開を切り上げます。最終turnへの到達が確定した場合も切り上げられます。未来候補がなければ、探索可能な候補から未来候補を生成できるか、候補が尽きるまで継続します。multiでは直後のturnが空でも、その先の到着候補を維持します。
 
@@ -2419,7 +2419,7 @@ KM・KSでは、例えばsweep 1の次にsweep 4の終了を記録した場合�
 | 列 | 対応 | 意味・計算・空欄条件 |
 | --- | --- | --- |
 | `elapsed_ms` | 全9種類 | そのイベントまでの経過時間。RunEndでは最終処理込み。 |
-| `time_used_pct` | 全9種類 | 経過時間 ÷ 全体予算 × 100。無制限は空欄。 |
+| `time_used_pct` | 全9種類 | $\text{経過時間} \div \text{全体予算} \times 100$。無制限は空欄。 |
 | `period_ms` | 全9種類 | 差分・速度計算の対象時間。search_totalでは探索時間。 |
 | `event` | 全9種類 | 観測イベント。 |
 | `scope` | 全9種類 | intervalの件数・率・最大深さは前回記録からの集計。間引いた場合は複数turn・sweepを含む。search_totalは探索開始からSearchEndまで。最良解・座標・pending・peak・設定は時点値。 |
@@ -2427,7 +2427,7 @@ KM・KSでは、例えばsweep 1の次にsweep 4の終了を記録した場合�
 | `turn` | CM・CS・CB・DM・DS・DB・KB | 現在の展開元turn。TurnEnd/SubStepEnd以外は空欄。 |
 | `sub_step` | CB・DB・KB | 現在のsub層。TurnEnd/SubStepEnd以外は空欄。 |
 | `best_cost` | 全9種類 | その時点の最良解。未発見は空欄。 |
-| `best_gain` | 全9種類 | intervalの期間前best_cost − 期間後best_cost。両端で解ありのときだけ出力。初解を得た区間とsearch_totalでは空欄。初解から最終解までの改善量ではない。 |
+| `best_gain` | 全9種類 | intervalの $\text{期間前}\verb+best_cost+ - \text{期間後}\verb+best_cost+$。両端で解ありのときだけ出力。初解を得た区間とsearch_totalでは空欄。初解から最終解までの改善量ではない。 |
 | `best_updates` | 全9種類 | 対象期間の初解保存・厳密なcost改善回数。正常な初期解も1回。同じ候補集合でも生成順で変わるため、解品質の代理にはせず、改善量・停滞時間と併読する。period_msの異なる行の件数をそのまま更新頻度として比較しない。 |
 | `best_unchanged_ms` | 全9種類 | 最後に最良解を改善したexpandの終了からの時間。CSVの記録間隔に依存しない。初期解は時刻0、未発見は空欄。search_totalはSearchEnd基準で、最終復元・再生時間を含めない。 |
 | `found` | 全9種類 | 有効解の有無。 |
@@ -2436,53 +2436,53 @@ KM・KSでは、例えばsweep 1の次にsweep 4の終了を記録した場合�
 | `best_depth` | CB・DB・KB | 最良解までの全遷移数。未発見は空欄。 |
 | `answer_candidates` | 全9種類 | 対象期間の有効解候補数。重複・非改善も含む。初期解は含まないためfound=1でも0になり得る。 |
 | `first_solution_ms` | 全9種類 | 初解を生成したexpandの終了時刻。初期解0、未発見は空欄。 |
-| `first_solution_budget_pct` | 全9種類 | 初解時刻 ÷ 全体予算 × 100。未発見・無制限は空欄。 |
+| `first_solution_budget_pct` | 全9種類 | $\text{初解時刻} \div \text{全体予算} \times 100$。未発見・無制限は空欄。 |
 | `layer_size` | CM・CS・CB・DM・DS・DB・KB | 展開開始直前の1層の候補数。single/multiはTurnEnd、subはSubStepEndのみ。KBのsub_step=0は取出し前キュー全体。空集合は0。他イベント・search_totalは空欄。 |
 | `layer_cost_min` | CM・CS・CB・DM・DS・DB・KB | layer_sizeで数えた候補の最小cost。同じ層の行だけ出力し、0件は空欄。 |
 | `layer_cost_mean` | CM・CS・CB・DM・DS・DB・KB | 同じ候補集合の平均cost。同じ層の行だけ出力し、0件・非有限値は空欄。 |
 | `layer_cost_max` | CM・CS・CB・DM・DS・DB・KB | 同じ候補集合の最大cost。同じ層の行だけ出力し、0件は空欄。 |
 | `layer_cost_stddev` | CM・CS・CB・DM・DS・DB・KB | 同じ候補集合の母標準偏差。同じ層の行だけ出力し、有限値1件は0。0件・非有限値は空欄。 |
-| `frontier_fill_pct` | CM・CS・CB・DM・DS・DB・KB | 処理予定候補数 ÷ 適用幅 × 100。frontier_limitと同じ行のみ。低ければ候補不足を調べるが、100%だけで幅不足とは判断しない。 |
-| `frontier_done_pct` | CM・CS・CB・DM・DS・DB・KB | 実行した展開数 ÷ 処理予定候補数 × 100。同じ行のみ。 |
+| `frontier_fill_pct` | CM・CS・CB・DM・DS・DB・KB | $\text{処理予定候補数} \div \text{適用幅} \times 100$。frontier_limitと同じ行のみ。低ければ候補不足を調べるが、100%だけで幅不足とは判断しない。 |
+| `frontier_done_pct` | CM・CS・CB・DM・DS・DB・KB | $\text{実行した展開数} \div \text{処理予定候補数} \times 100$。同じ行のみ。 |
 | `frontier_limit` | CM・CS・CB・DM・DS・DB・KB | その展開単位の適用幅。通常single/multiはTurnEnd、subはSubStepEndのみ。 |
 | `expand_per_sec` | 全9種類 | 対象期間の1秒あたりexpand数。 |
 | `expanded_nodes` | 全9種類 | 対象期間の完了expand数。 |
-| `candidates_per_expand` | 全9種類 | 生成候補数 ÷ 展開数。 |
+| `candidates_per_expand` | 全9種類 | $\text{生成候補数} \div \text{展開数}$。 |
 | `generated_candidates` | 全9種類 | 対象期間の全生成候補数。 |
 | `invalid_candidates` | 全9種類 | 対象期間の不正候補数。 |
-| `hash_checked_pct` | CM・CS・DM・DS・KM・KS | 全選別。実際にHash照会した候補数 ÷ 選別対象数 × 100。幅で先に落ちた候補、Hashなしpush、Hash無効時は照会しない。対象0は空欄、対象があり照会0なら0。 |
-| `hash_discard_pct` | CM・CS・DM・DS・KM・KS | 全選別。(Hash棄却 + Hash置換) ÷ 選別対象数 × 100。hash_checked_pctと同じ母数。対象0は空欄、対象があり除外0なら0。未検査候補や過去の全生成候補の真の重複率ではない。 |
-| `selection_attempts` | CM・CS・DM・DS・KM・KS | 全選別。一時採用 + 幅棄却 + Hash棄却 + 容量異常棄却。終端・解だけの保存・不正候補を除く。 |
-| `sub_hash_checked_pct` | CB・DB・KB | Next::Subの選別。実際にHash照会した候補数 ÷ 選別対象数 × 100。幅で先に落ちた候補、Hashなしpush、Hash無効時は照会しない。対象0は空欄、対象があり照会0なら0。 |
-| `sub_hash_discard_pct` | CB・DB・KB | Next::Subの選別。(Hash棄却 + Hash置換) ÷ 選別対象数 × 100。sub_hash_checked_pctと同じ母数。対象0は空欄、対象があり除外0なら0。未検査候補や過去の全生成候補の真の重複率ではない。 |
-| `sub_selection_attempts` | CB・DB・KB | Next::Subの選別。一時採用 + 幅棄却 + Hash棄却 + 容量異常棄却。終端・解だけの保存・不正候補を除く。 |
-| `turn_hash_checked_pct` | CB・DB・KB | Next::Turnの選別。実際にHash照会した候補数 ÷ 選別対象数 × 100。幅で先に落ちた候補、Hashなしpush、Hash無効時は照会しない。対象0は空欄、対象があり照会0なら0。 |
-| `turn_hash_discard_pct` | CB・DB・KB | Next::Turnの選別。(Hash棄却 + Hash置換) ÷ 選別対象数 × 100。turn_hash_checked_pctと同じ母数。対象0は空欄、対象があり除外0なら0。未検査候補や過去の全生成候補の真の重複率ではない。 |
-| `turn_selection_attempts` | CB・DB・KB | Next::Turnの選別。一時採用 + 幅棄却 + Hash棄却 + 容量異常棄却。終端・解だけの保存・不正候補を除く。 |
+| `hash_checked_pct` | CM・CS・DM・DS・KM・KS | 全選別。 $\text{実際にHash照会した候補数} \div \text{選別対象数} \times 100$。幅で先に落ちた候補、Hashなしpush、Hash無効時は照会しない。対象0は空欄、対象があり照会0なら0。 |
+| `hash_discard_pct` | CM・CS・DM・DS・KM・KS | 全選別。 $(\text{Hash棄却} + \text{Hash置換}) \div \text{選別対象数} \times 100$。hash_checked_pctと同じ母数。対象0は空欄、対象があり除外0なら0。未検査候補や過去の全生成候補の真の重複率ではない。 |
+| `selection_attempts` | CM・CS・DM・DS・KM・KS | 全選別。 $\text{一時採用} + \text{幅棄却} + \text{Hash棄却} + \text{容量異常棄却}$。終端・解だけの保存・不正候補を除く。 |
+| `sub_hash_checked_pct` | CB・DB・KB | Next::Subの選別。 $\text{実際にHash照会した候補数} \div \text{選別対象数} \times 100$。幅で先に落ちた候補、Hashなしpush、Hash無効時は照会しない。対象0は空欄、対象があり照会0なら0。 |
+| `sub_hash_discard_pct` | CB・DB・KB | Next::Subの選別。 $(\text{Hash棄却} + \text{Hash置換}) \div \text{選別対象数} \times 100$。sub_hash_checked_pctと同じ母数。対象0は空欄、対象があり除外0なら0。未検査候補や過去の全生成候補の真の重複率ではない。 |
+| `sub_selection_attempts` | CB・DB・KB | Next::Subの選別。 $\text{一時採用} + \text{幅棄却} + \text{Hash棄却} + \text{容量異常棄却}$。終端・解だけの保存・不正候補を除く。 |
+| `turn_hash_checked_pct` | CB・DB・KB | Next::Turnの選別。 $\text{実際にHash照会した候補数} \div \text{選別対象数} \times 100$。幅で先に落ちた候補、Hashなしpush、Hash無効時は照会しない。対象0は空欄、対象があり照会0なら0。 |
+| `turn_hash_discard_pct` | CB・DB・KB | Next::Turnの選別。 $(\text{Hash棄却} + \text{Hash置換}) \div \text{選別対象数} \times 100$。turn_hash_checked_pctと同じ母数。対象0は空欄、対象があり除外0なら0。未検査候補や過去の全生成候補の真の重複率ではない。 |
+| `turn_selection_attempts` | CB・DB・KB | Next::Turnの選別。 $\text{一時採用} + \text{幅棄却} + \text{Hash棄却} + \text{容量異常棄却}$。終端・解だけの保存・不正候補を除く。 |
 | `pending_candidates` | 全9種類 | 未展開候補のスナップショット。search_totalではSearchEnd時点。 |
 | `peak_pending_candidates` | 全9種類 | 探索中の未展開候補数の最大値。 |
 | `pending_turns` | CM・DM・KM | 未展開候補の残る到着turn数。実体化済みの次frontierも含む。 |
-| `full_pending_turn_pct` | CM・DM・KM | 幅上限に達した未展開turn数 ÷ 未展開候補の残るturn数 × 100。保持状況を表す時点値であり期間平均ではない。高いだけで幅不足・品質損失とは判断しない。 |
+| `full_pending_turn_pct` | CM・DM・KM | $\text{幅上限に達した未展開turn数} \div \text{未展開候補の残るturn数} \times 100$。保持状況を表す時点値であり期間平均ではない。高いだけで幅不足・品質損失とは判断しない。 |
 | `generated_step_avg` | CM・DM・KM | 不正でない生成候補のstep平均。選別前の生成分布。 |
 | `expanded_step_avg` | CM・DM・KM | 対象期間に実際に展開したノードへの直前遷移stepの平均。初期ノードを除く。対象0は空欄。生成step平均とは母集団が異なり、最良解の経路平均でもない。 |
-| `sub_expand_pct` | CB・DB・KB | sub_step>0の展開数 ÷ 全展開数 × 100。時間割合や深さではなく、expanded_sub_step_maxと併読する。 |
+| `sub_expand_pct` | CB・DB・KB | $\verb+sub_step+>0\text{の展開数} \div \text{全展開数} \times 100$。時間割合や深さではなく、expanded_sub_step_maxと併読する。 |
 | `expanded_sub_step_max` | CB・DB・KB | 対象期間に実際に1件以上展開した層の最大sub_step。間引いた層も含む。展開なしは空欄、sub_step=0だけなら0。search_totalは探索全体の最大値。生成しただけの層・最良経路だけの深さではない。 |
-| `moves_per_expand` | DM・DS・DB | 探索中のforward+backward回数 ÷ 展開数。最終復元・再生を除く。 |
+| `moves_per_expand` | DM・DS・DB | $\text{探索中のforward+backward回数} \div \text{展開数}$。最終復元・再生を除く。 |
 | `peak_node_capacity` | DM・DS・DB | Nodeの確保済みスロット数の最大値。 |
 | `sweep_completed` | KM・KS・KB | 最後に開始したスイープの予定処理を完了したか。SweepEndとsearch_totalで出力。スイープ未開始は空欄。区間全体の完了率ではない。 |
 | `completed_sweeps` | KM・KS・KB | 対象期間に完了したスイープ数。 |
 | `first_sweep_completed` | KM・KS・KB | 初回の予定処理を完了したか。この列からbest_gain_after_first_sweepまでの6列はsearch_totalのみ、未開始は空欄。 |
 | `first_sweep_found` | KM・KS・KB | 初回SweepEndまでに有効解を保存したか。 |
 | `first_sweep_ms` | KM・KS・KB | 初回SweepEndまでの経過時間。初期化も含む。 |
-| `first_sweep_budget_pct` | KM・KS・KB | 初回SweepEndまでの時間 ÷ 全体予算 × 100。 |
+| `first_sweep_budget_pct` | KM・KS・KB | $\text{初回SweepEndまでの時間} \div \text{全体予算} \times 100$。 |
 | `refinement_ms` | KM・KS・KB | 初回完了後からSearchEndまでの時間。初回未完了なら空欄。 |
-| `best_gain_after_first_sweep` | KM・KS・KB | 初回のbest_cost − SearchEndのbest_cost。初回完了かつ初回から解ありのときだけ出力。 |
+| `best_gain_after_first_sweep` | KM・KS・KB | $\text{初回の}\verb+best_cost+ - \text{SearchEndの}\verb+best_cost+$。初回完了かつ初回から解ありのときだけ出力。 |
 | `stop_reason` | 全9種類 | 探索の終了理由。返却準備で初めて期限を超えても探索時の理由を維持する。解の有無はfound、最終超過はoverrun_msも確認する。 |
 | `completed_max_turn` | 全9種類 | 最大turnへ有効な入力形式の候補を生成できた事実。全幅展開完了や有効解発見を保証しない。 |
 | `time_limit_reached` | 全9種類 | その記録時点までに全体期限到達を検出したか。RunEndでは返却準備中の到達も含む。探索終了時点の状態はSearchEnd行で読む。 |
 | `overrun_ms` | 全9種類 | 全体予算を超えた最終処理込みの時間。超過なし0、無制限は空欄。ジャッジのプロセス総時間とは異なる。 |
-| `finalize_ms` | 全9種類 | RunEnd通知直前 − SearchEnd。最終復元、最良path再生、返却用結果構築の時間。SearchEnd通知後のhook時間も含み得る。RunEnd通知後の領域解放・CSV書出しは含まない。search_totalのみ。 |
-| `turn_budget_used_pct` | CM・CS・CB・DM・DS・DB | turn経過時間 ÷ turn予算 × 100。予算0・配分無効は空欄。 |
+| `finalize_ms` | 全9種類 | $\text{RunEnd通知直前} - \text{SearchEnd}$。最終復元、最良path再生、返却用結果構築の時間。SearchEnd通知後のhook時間も含み得る。RunEnd通知後の領域解放・CSV書出しは含まない。search_totalのみ。 |
+| `turn_budget_used_pct` | CM・CS・CB・DM・DS・DB | $\text{turn経過時間} \div \text{turn予算} \times 100$。予算0・配分無効は空欄。 |
 | `turn_budget_ms` | CM・CS・CB・DM・DS・DB | そのturnに配分した予算。配分無効・展開単位以外は空欄。 |
 | `turn_time_limit_reached` | CM・CS・CB・DM・DS・DB | そのturnの期限を検出したか。展開単位以外は空欄。 |
 | `turns_cut_by_time` | CM・CS・CB・DM・DS・DB | 対象期間に、時間で候補を残して切り上げたturn訪問数。 |
