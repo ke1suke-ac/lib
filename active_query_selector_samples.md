@@ -1,5 +1,7 @@
 # 能動的クエリ選択（ActiveQuerySelector）サンプルコード集
 
+[APIリファレンス](#2-apiリファレンス) と [用途から探せる32例](#3-ユースケース) を収録した。全例に標準入力、コンパイルできる C++20 のコード、標準出力を掲載した。初めて使う場合は [ステップバイステップガイド](./active_query_selector_step_by_step_v18.md) も参照。質問を複数回行ってから行動を選ぶ一連の処理は [例26](#26-有料の質問を二回して扉を選ぶ)、追加の質問をせずに判断する処理は [例29](#29-追加質問ができないときの四つの答え方)で試せる。先読みをどこまで深くするかは [2.6節](#26-先読みの手数の目安) と [例32](#32-先読みの手数と実行時間を測る) を参照。
+
 ## 1. 何を解くライブラリか？
 
 封筒の中の単語を、辞書にある5個のどれかと分かっているとする。答えてもらえるのは「何文字目が何か」という質問一つ。全単語に共通する文字を聞いても候補は減らない。答えによって候補をうまく分けられる文字を聞けば、少ない質問で正体に近づける。
@@ -20,6 +22,8 @@
 | $R(w)$ | 現在の不確かさ、または今の知識で最善の判断をしても残る平均損失。何を減らしたいかで定義が変わる |
 | $G(q), c(q), S(q)$ | 質問の生の改善量、質問費用、費用を差し引いたスコア。費用を指定するのは意思決定の場合で、それ以外の目的では0 |
 | $q^{\ast}$ | スコアを最大にする質問。最適な質問が複数あることもある |
+
+$\sum$ は該当する全項を足す記号、 $\max$ は候補のうち最大の値を取る記号である。
 
 質問前の予測と、回答が来たときの確率の更新は次の式でつながる。
 
@@ -49,18 +53,28 @@ $R(w)$ が「聞く前」、和が「聞いた後の平均」で、その差が�
 
 $$H(v)=-\sum_ {i:v(i)>0}v(i)\log_ {2}v(i)$$
 
-複数問後のラベル正答率を目的にするときは、「聞いた後」を**指定手数が終わった後**と読む。途中の回答に合わせて次の質問を選べる。この場合、選ばれるのはその計画の最初の1問である。質問の送信、実回答の取得、最後にどのラベルや行動を提出するかは呼び出し側が受け持つ。
+### 1.3 複数問なら、途中の回答に合わせて選ぶ
+
+例えば、荷物が「重い」なら重量を、「軽い」なら大きさを次に調べたい。このように、**それまでの回答ごとに次の質問を決める規則**を $\pi$ と書く。最初の質問もこの規則に含める。 $D$ はこれから使う質問数、 $r$ はその間に返る回答の列、 $P_ {\pi}(r)$ はその列が生じる確率である。最後の分布を $w_ {r}$、その経路で実際に聞く $D$ 問の費用の合計を $C_ {\pi}(r)$ とする。
+
+$$G_ {D}(\pi)=R(w)-\sum_ {r:P_ {\pi}(r)>0}P_ {\pi}(r)\cdot R(w_ {r})$$
+
+$$S_ {D}(\pi)=G_ {D}(\pi)-\sum_ {r:P_ {\pi}(r)>0}P_ {\pi}(r)\cdot C_ {\pi}(r)$$
+
+目標は $S_ {D}(\pi)$ が最大になる規則を選ぶこと。つまり、**全問を終えた時点の改善量**から、実際にかかる費用の平均を引いて比べる。費用がなければ改善量だけでよい。例えば2問目の費用が半々の確率で1か2、1問目が無料なら、計画の費用は平均1.5である。返ってくるのは規則の最初の質問と、計画全体の評価値である。
 
 ## 2. APIリファレンス
 
-対象は C++20 の [active_query_selector_v11.hpp](./active_query_selector_v11.hpp)。本体はグローバル名前空間の `ActiveQuerySelector<Model>`。区間変換関数だけは `active_query` 名前空間にある。以下では `s` を作成済みのセレクター、`S` をその型（`decltype(s)`）とする。表の呼び出しは引数順を示す。**省略可と明記した引数以外はすべて必須で、デフォルト値はない。公開の列挙型はない。** 回答番号・ラベル番号の意味は使い手が決める。
+対象は C++20 の [active_query_selector_v18.hpp](./active_query_selector_v18.hpp)。本体はグローバル名前空間の `ActiveQuerySelector<Model>`。区間変換関数 `integer_bands` は `active_query` 名前空間にある。以下では `s` を作成済みのセレクター、`S` をその型（`decltype(s)`）とする。表の呼び出しは引数順を示す。**省略可と明記した引数以外はすべて必須で、デフォルト値はない。公開の列挙型はない。** 回答番号・ラベル番号の意味は使い手が決める。
+
+計算は `double` で行う。値・損失・費用・累積対数尤度は、途中の差・積・二乗・総和も有限になる単位で渡す。例えば損失の単位を円から万円に変えるなら、質問費用も同じ単位にそろえる。極小の経路確率は0に丸まることがあり、ほぼ同点の候補の順位や、桁が大きく違う対数尤度の合計は丸めの影響を受ける。引数の範囲は利用者が守る前提で、不正な引数の検出を目的にしたAPIではない。
 
 ### 2.1 コンストラクタ、モデル、仮説の状態
 
 | 呼び出し | パラメータと有効範囲 | 戻り値・効果 |
 |---|---|---|
 | `ActiveQuerySelector(n, k, model)` | `n` は正の仮説数、`k` は正の回答数（ともに `std::size_t`）。`model` は下表の予測関数 | セレクターを構築。仮説番号0～`n-1` に等確率を置く |
-| `ActiveQuerySelector(weights, k, model)` | `weights` は個数を取得できる非空の列。各要素は `double` に変換できる有限の非負値、少なくとも一つは正。`k` と `model` は同上 | セレクターを構築。重みの合計を1に正規化して所有する。仮説数は列の長さ |
+| `ActiveQuerySelector(weights, k, model)` | `weights` は個数を取得できる非空の列（`std::ranges::sized_range`）。各要素は `double` に変換できる有限の非負値、少なくとも一つは正。`k` と `model` は同上 | セレクターを構築。重みの合計を1に正規化して所有する。仮説数は列の長さ |
 | `s.weights()` | 引数なし | `std::span<const double>`。仮説番号順の読み取り専用ビュー。更新・`reset` 前の状態を残すには値をコピーする |
 | `s.reset(weights)` | コンストラクタと同じ条件の新しい重み列。長さの変更も可能 | `void`。得ていた証拠を捨てて分布を再初期化。モデルと回答数は同じ。表を使うモデルなら新しい全仮説番号が表の範囲内であること |
 
@@ -74,24 +88,65 @@ $$H(v)=-\sum_ {i:v(i)>0}v(i)\log_ {2}v(i)$$
 
 ### 2.2 質問を選ぶメソッド
 
-どのメソッドも現在の分布を読み、実測は反映しない。共通引数 `queries` は候補質問の列。`std::ranges::size(queries)` と `queries[i]` で個数と要素を得られる型を渡す。空の列も指定できる。最後の **`opt` は全行で省略可**。既定値は相対・絶対とも無制限の `S::Options`（2.4節）。返す候補の `index` は、この呼び出しに渡した列における**位置**。同一スコアの評価済み候補では、元の列で先にあるものを優先する。
+すべての選択メソッドは、今の重みを使って**これから聞く1問の位置**を返す。実回答による重みの更新は行わない。例えば `r.best->index==1` なら、実行する質問の値は `queries[1]` である。`best` が空でないことを確かめてから取り出す。
 
-| 呼び出し | 固有引数の意味・範囲 | 戻り値と選択基準 |
+- `queries` は `std::ranges::size(queries)` と `queries[i]` が使える列。質問の型は任意で、構造体も使える。空なら `best` は空、`timed_out` は偽。同じスコアの評価済み候補では元の列で先にある位置を優先する。
+- 最後の `opt` は**すべての行で省略可**。既定値は制限時間なしの `S::Options`（2.5節）。
+- 表中では `qs` を `queries` の略記とする。1問版の戻り値は `S::Result`、複数問版は `S::PlanResult`。最下行だけはそれぞれ `S::ScreenedResult`、`S::ScreenedPlanResult` を返す。
+
+| 目的 | 今回の1問だけを評価 | 今回を含めて `turns` 問を評価 |
 |---|---|---|
-| `s.select(queries, opt)` | 固有引数なし | `S::Result`。仮説全体についての期待情報利得が最大の質問 |
-| `s.select_for_target(queries, label, opt)` | `label(h)` は仮説に対応する**整数型**のラベル。負値・飛び番号・重複可 | `S::Result`。同じラベルをまとめた分布の期待情報利得が最大の質問 |
-| `s.select_for_accuracy(queries, label, opt)` | `label(h)` の条件は同じ。一つの仮説ごとに別ラベルにしたいなら `h` 自身を返す | `S::Result`。回答後に最多ラベルを一つ答えたときの期待正答率の増分が最大の質問 |
-| `s.select_for_squared_error(queries, value, opt)` | `value(h)` は仮説に対応する有限な実数（`double` に変換可能）。正負とも可 | `S::Result`。最適な数値予測の期待二乗誤差が最も減る質問。予測値は観測後の重みを使って別途求める |
-| `s.select_for_decision(queries, actions, loss, opt)` | `actions` は個数・位置アクセスが可能な最終行動列。質問が非空なら1行動以上。`loss(a,h)` は行動の**値** `a` を真の仮説 `h` で行った有限な損失。小さい方がよく、負値も可 | `S::Result`。最小期待損失の改善が最大の質問。質問費用の既定値は全て0 |
-| `s.select_for_decision(queries, actions, loss, cost, opt)` | 上記の引数に `cost(q)` を追加。質問の値 `q` ごとの有限な費用を、`loss` と同じ単位で返す。負の値は補助に相当 | `S::Result`。`gain-cost(q)` を最大化。質問しない選択は利用側で判定 |
-| `s.select_for_accuracy_plan(queries, label, turns, opt)` | 同じ条件の整数ラベル。`turns` は最初の質問を含む正の手数（`std::size_t`）。候補数より大きければ候補数まで | `S::PlanResult`。途中回答に応じて残りの質問を選べるとき、最終正答率を改善する最初の質問 |
-| `s.select_screened(queries, samples, finalists, rng, opt)` | `samples` は正の標本予算、`finalists` は正の精査候補数（`std::size_t`）。`rng` は `std::uniform_random_bit_generator` を満たす変更可能な乱数器への参照。`std::mt19937` など | `S::ScreenedResult`。仮説全体の情報利得を共通標本で概算し、残った候補を全有効仮説で精査 |
+| 仮説の情報利得 | `s.select(qs, opt)` | `s.select_plan(qs, turns, opt)` |
+| ラベルの情報利得 | `s.select_for_target(qs, label, opt)` | `s.select_for_target_plan(qs, label, turns, opt)` |
+| 最後に一つ答えるラベルの正答率 | `s.select_for_accuracy(qs, label, opt)` | `s.select_for_accuracy_plan(qs, label, turns, opt)` |
+| 実数の平均二乗誤差を減らす | `s.select_for_squared_error(qs, value, opt)` | `s.select_for_squared_error_plan(qs, value, turns, opt)` |
+| 最終行動の期待損失を減らす。質問費用は0 | `s.select_for_decision(qs, actions, loss, opt)` | `s.select_for_decision_plan(qs, actions, loss, turns, opt)` |
+| 質問費用も含めて損失を減らす | `s.select_for_decision(qs, actions, loss, cost, opt)` | `s.select_for_decision_plan(qs, actions, loss, turns, cost, opt)` |
+| 候補を絞って仮説の情報利得を比較 | `s.select_screened(qs, samples, finalists, rng, opt)` | `s.select_screened_plan(qs, samples, finalists, turns, rng, opt)` |
 
-**先読みの適用条件。** ある仮説のもとで、各回の観測ノイズは条件付き独立とする。どの枝でも残った候補位置が合法であること。同じ枝で同じ候補**位置**は再使用しない。独立に同じセンサーを2回読めるなら、同じ値を別々の2位置に置ける（例08）。今回の `best` は先頭の質問だけを示す。実回答で更新した後、使用済み位置を除いて次の質問を選び直す。手数1は `select_for_accuracy` と同じ目的になる。
+| 引数 | 渡すものと範囲 |
+|---|---|
+| `label(h)` | 仮説番号から整数型のラベル値を返す。負値、飛び番号、同じラベルの重複可。仮説ごとに別ラベルなら `h` 自身を返せばよい |
+| `value(h)` | 仮説番号から予測したい有限な実数を返す。`double` に変換可能で正負とも可。二乗誤差の目的では実数を自由に提出できる前提 |
+| `actions` | 個数と位置アクセスが使える行動の列。質問が非空のときは1行動以上。`decide` に渡すときは常に非空 |
+| `loss(a,h)` | 行動の**値** `a` と真の仮説番号 `h` から有限な損失を返す。小さいほどよい。負値も可。利益を最大化するなら利益の符号を反転する（例27） |
+| `cost(q)` | 質問の**値** `q` から `loss` と同じ単位の有限な費用を返す。負値は補助に相当する。費用なしの呼び出しでは全て0 |
+| `turns` | 正の `std::size_t`。今回を含む手数。候補位置の個数を超える指定はその個数までに切り詰める。深さの見積もりは [2.6節](#26-先読みの手数の目安) を参照。1なら対応する1問版と同じ目的。残り0問のときは選択を呼ばず、下表の判断用メソッドを使う |
+| `samples` | 正の `std::size_t`。候補を絞るための標本予算。同じ段階の質問間で標本を共有する。段階ごとの標本数が異なる場合がある |
+| `finalists` | 正の `std::size_t`。精査に残す候補数。複数問版では少なくとも指定手数分の位置を残す |
+| `rng` | `std::uniform_random_bit_generator` を満たす変更可能な乱数器の参照。例えば `std::mt19937`。標本を抽出すると状態が進む。再現には同じ環境で候補順と初期状態をそろえ、期限を設けない |
 
-**粗評価の読み方。** `samples` は候補ごとに常に同数を使う約束ではなく、段階間で配分される標本予算。`samples` が正の表示重みを持つ仮説数以上、`finalists` が候補数以上、または `k==1` なら、通常の `select` に切り替わり `screened=0`。標本を使うと乱数器は進む。期限なしで再現したいときは、同じ環境で入力・候補順・乱数器の初期状態をそろえる。
+**先読みの前提と操作。** 同じ仮説のもとで、各回の観測誤差は独立とする。どの回答でも残った質問位置が合法であること。同じ経路では同じ位置を再使用しない。独立に同じ検査を繰り返せるなら、同じ値を別々の位置に用意する（例08）。故障が続くなら仮説に含める（例17）。回答で使える検査が変わる場合は例21、事前にまとめて決める場合は例22を参照。
 
-### 2.3 実観測を反映するメソッドと補助関数
+1. 今回を含む残り手数で先読みし、返された質問を一つだけ実行する。
+2. `s.observe(q, y)` で実回答を反映し、使用済みの**位置**を候補列から消す。`s` は内部で使用履歴を管理しない。
+3. 手数を1減らす。まだ聞けるなら更新後の重みで選び直す。終わったら現在の重みで最終判断する。
+
+**手数と費用。** 指定した手数を使い切る条件で、最終時点の改善量を評価する。費用があれば、途中の回答で変わる後続質問の費用も含めた平均を引く。`score` が負でも候補は返る。聞かない自由があるなら、1問の場合は例06、複数回の場合は例30を参照。先読み結果を各回で合計すると、残りの質問を重複して数えてしまう。
+
+**絞り込みの有無。** 以下では、現在の `weights()` のうち正のものの数を有効仮説数と呼ぶ。
+
+| 条件 | 実際の比較 |
+|---|---|
+| `select_screened` または `select_screened_plan` の手数1 | `samples` が有効仮説数以上、`finalists` が候補数以上、`k==1` のいずれかなら通常の `select` に切り替わり、`screened=0` になる |
+| `select_screened_plan` で手数2以上 | `k==1`、有効仮説が1個、`max(finalists, turns)` が候補数以上のいずれかなら `select_plan` に切り替わり、`screened=0` になる |
+| それ以外の複数問の絞り込み | 1問の情報利得で候補を絞り、その中だけで後続質問も探す。`samples` が有効仮説数以上なら最初の順位付けも全有効仮説で行うが、候補は絞る（例28） |
+
+### 2.3 予測と最終判断
+
+次のメソッドはすべて現在の分布を読むだけで、質問の実行も観測の更新も行わない。質問前、途中、最後のいずれでも呼べる。引数に既定値はない。
+
+| 呼び出し | 引数 | 戻り値・同点の扱い |
+|---|---|---|
+| `s.answer_probabilities(q)` | モデルに渡せる質問値1個 | `std::vector<double>`。長さ `k`。要素 `y` は全仮説で平均した回答 `y` の確率。各値は0〜1、合計は丸め誤差を除き1 |
+| `s.most_likely_hypothesis()` | なし | `std::size_t`。最大重みの仮説番号。0〜仮説数−1。同点なら最初の番号 |
+| `s.most_likely_label(label)` | 2.2節と同じ `label(h)` | ラベル値の整数型（参照や `const` を除いた型）。同じラベルの確率を足して最大の**ラベル値**を返す。同点なら小さい値 |
+| `s.mean(value)` | 2.2節と同じ `value(h)` | `double`。値の重み付き平均。候補にない小数も返り得る |
+| `s.decide(actions, loss)` | 非空の行動列と2.2節の `loss(a,h)` | `S::Decision`。期待損失が最小の行動の位置と、その期待損失。同点なら先頭の行動。質問料金は含まない |
+
+`model(h,q)` は特定の仮説での予測、`answer_probabilities(q)` は仮説を確定させずに見た回答の確率、`weights()` は仮説自体の確率である。例02では重いとの報告が来る確率と、報告を受けて本当に重い確率を区別する。
+
+### 2.4 実観測を反映するメソッドと補助関数
 
 | 呼び出し | 各引数の意味・範囲 | 戻り値と効果 |
 |---|---|---|
@@ -101,46 +156,76 @@ $$H(v)=-\sum_ {i:v(i)>0}v(i)\log_ {2}v(i)$$
 
 `observe` は、モデルに `const` と非`const` の両方の呼び出しがあれば選択と同じ `const` 版を使う。観測更新だけなら非`const` のみのモデルも使える。同一測定を `observe` と `observe_log_likelihood` の両方で処理すると、同じ証拠を2回数えることになる。確率列の総和や添字などは呼び出し側が満たす入力条件であり、`false` は不正な引数全般を検出する戻り値ではない。
 
-### 2.4 時間制限、戻り値、デバッグ出力
+### 2.5 時間制限、戻り値、デバッグ出力
 
-`S::Options` は次の2フィールドを持つ。各選択呼び出しに渡す。両方を指定すると早い方の期限が効く。時間の確認は協調的で、実行中のユーザーのコールバックは強制的に中断されない。
+`S::Options` は次の2フィールドを持つ。各選択呼び出しに渡す。両方を指定すると早い方の期限が効く。時間の確認は協調的で、ユーザーの関数や標準ライブラリの並べ替えを実行している間は中断できない。
 
 | フィールド・型 | 値の意味 | デフォルト |
 |---|---|---|
 | `time_limit_us`（`std::optional<std::int64_t>`） | 呼び出し当たりのマイクロ秒。指定値は0以上。0は即時期限。`INT64_MAX` は相対制限を設けない扱い | `std::nullopt` |
 | `deadline`（`std::chrono::steady_clock::time_point`） | 共有できる絶対期限。過去なら既に期限到達。相対予算との併用可 | 同じ型の `time_point::max()` |
 
-`S::Choice` は候補一つ、`S::Result` は選択1回分。`S::PlanResult` と `S::ScreenedResult` は `Result` を継承する。
+`S::Choice` は質問候補一つ、`S::Decision` は最終行動の判断、`S::Result` は選択1回分。`S::PlanResult` は `Result` を継承し、`turns` を加える。`S::Screened<Base>` は指定した結果型 `Base` を継承し、`screened` と `approximate()` を加える。`S::ScreenedResult` は `Screened<Result>`、`S::ScreenedPlanResult` は `Screened<PlanResult>` の別名である。
 
 | フィールド | 値の意味・範囲 | 初期状態 |
 |---|---|---|
 | `Choice::index`（`std::size_t`） | 選ばれた質問位置。返却時は0以上、候補数未満 | メンバー初期値の指定なし |
 | `Choice::gain`（`double`） | 費用控除前の非負の改善量。情報はビット、正答率は確率差、二乗誤差と損失は各目的の単位 | メンバー初期値の指定なし |
-| `Choice::score`（`double`） | 順位付けに使う値。意思決定では `gain-cost` なので負もあり得る。その他は `gain` と同じ | メンバー初期値の指定なし |
+| `Choice::score`（`double`） | 順位付けに使う値。意思決定では `gain` から評価した全質問の期待費用を引くので負もあり得る。その他は `gain` と同じ | メンバー初期値の指定なし |
+| `Decision::index`（`std::size_t`） | 0以上、行動数未満の行動の位置。行動値は `actions[d.index]` | メンバー初期値の指定なし |
+| `Decision::expected_loss`（`double`） | 選んだ行動の期待損失。負値もあり得る。実行済みの質問費用は含まない | メンバー初期値の指定なし |
 | `Result::best`（`std::optional<Choice>`） | 返せる候補があればその情報、なければ空。時間切れでも候補を含む場合がある | 空 |
 | `Result::evaluated`（`std::size_t`） | 評価完了扱いの候補数。0～候補数。先読みでは返却時の深さ、粗評価付きでは精査の件数。自明な同点を一括評価することもあり、モデル呼び出し回数とは異なる | 0 |
 | `Result::timed_out`（`bool`） | 期限到達で評価を打ち切ったとき `true`。空候補列は `false` のまま `best` が空 | `false` |
 | `PlanResult::turns`（`std::size_t`） | 返した値を評価した手数。`best` が空なら0。期限ありでは、候補を1件以上完了した最深段階。全候補がその深さで完了したとは限らない | 0 |
-| `ScreenedResult::screened`（`std::size_t`） | 初回の粗評価が完了した質問数。0～候補数。精査件数は `evaluated` を見る | 0 |
+| `Screened<Base>::screened`（`std::size_t`） | 初回の粗評価が完了した質問数。0～候補数。精査件数は `evaluated` を見る | 0 |
 
 | メソッド・演算子 | 引数 | 戻り値・使い方 |
 |---|---|---|
 | `r.index_or(fallback)` | `fallback` は任意の `std::size_t`。既定値なし | `std::size_t`。`best` があればその `index`、なければ指定値。候補が空ならどの位置も参照できない |
-| `r.approximate()`（`ScreenedResult`） | なし | `bool`。`best` があり、かつ `evaluated==0` のときだけ真。偽でも粗評価で捨てた候補を含めた最適性までは保証しない |
-| `operator<<(os, choice)` / `operator<<(os, result)` / `operator<<(os, plan_result)` / `operator<<(os, screened_result)` | `os` は `std::ostream&`、右辺はそれぞれの型の定数参照。どちらも必須 | 同じ `std::ostream&` を返す。`std::cout << r` や `std::cerr << *r.best` と書ける。後者は `best` の有無を確かめて使う |
+| `r.approximate()`（両方の `Screened` 型） | なし | `bool`。`best` があり、かつ `evaluated==0` のときだけ真。偽でも粗評価で捨てた候補を含めた最適性までは保証しない |
+| `operator<<(os, x)` | `os` は `std::ostream&`、`x` は `Choice`、`Decision`、`Result`、`PlanResult`、`ScreenedResult`、`ScreenedPlanResult` のいずれかの定数参照 | 同じ `std::ostream&` を返す。`std::cout << r`、`std::cerr << d`、`best` があれば `std::cerr << *r.best` と書ける |
 
-ストリーム出力は候補の中身、評価件数、時間切れを1行にまとめ、派生型は手数または粗評価情報も添える。空候補は `best=none` と表示する。改行や浮動小数点数の表示精度は利用側で指定できる。
+ストリーム出力は結果を1行にまとめる。空候補は `best=none`。改行や小数の表示精度は利用側で指定する。`weights()` や `answer_probabilities` で得た列を表示する場合は、必要な要素をループで出力する。
+
+**時間切れの読み方**
+
+- まず `best` を確認する。`timed_out=true` でも完了した候補を返せる場合がある。`index_or(0)` の0は利用者が指定した代替位置であり、候補列が空のときは使えない。
+- 次に `turns` と `evaluated` を確認する。期限があると、浅い計画で得た候補を保持しながら深い計画を調べる。指定した手数に届いていても、その深さで全候補を調べ終えたとは限らない。
+- `select_screened_plan` では精査が間に合わないと1問の比較結果まで戻ることがある。その場合、`best` があれば `turns=1`。初めから全有効仮説で1問の比較をしたなら `evaluated=screened`、標本による概算しかなければ `evaluated=0` である。`approximate()` は返した値が標本だけに基づくかを示す。候補を絞った影響や手数の不足は別に確認する。
+
+### 2.6 先読みの手数の目安
+
+`turns` は今回の質問を含めて1以上。実際の深さは質問候補数までで、固定の「推奨最大ターン数」はない。**2問を測ってから、もう1問増やすか決める**と判断しやすい。[例32](#32-先読みの手数と実行時間を測る) には手元で計測できるコードがある。
+
+質問候補が $Q$ 個、回答が $K$ 種類で、すでに $d$ 問分の並びを数えたとする。同じ位置は二度使えないので、次に選べる質問は $Q-d$ 個。質問と回答の組をすべて並べたときの経路数を $L_ {d}$ とすると、1問増やしたときの本数は次のようになる。
+
+$$L_ {0}=1,\qquad L_ {d+1}=L_ {d}\cdot(Q-d)\cdot K$$
+
+- **概算。** 候補10個、回答2種類なら、1問で20通り、2問で $20\cdot 9\cdot 2=360$ 通り、3問で $360\cdot 8\cdot 2=5760$ 通り。2問で1 msなら3問で約16 msを見込んで試す。1問版は処理が異なるので、時間の換算は2問以上を起点にする。
+- **目的による違い。** どの回答でも全仮説が残るなら、末端の経路数に重みが正の仮説数を掛けると作業量の目安になる。`select_for_decision_plan` はさらに行動数を掛けて見積もる。これは比較のための量で、実行命令数ではない。
+- **例外。** 確率0の枝の除外や正答率の上限による打ち切りで軽くなることがある。全候補を使い切る深さでは質問順の比較を省く。`select_screened_plan` では2問以上を先読みするとき、絞り込み後の候補数を使い、最初の順位付けの時間も見込む。残す数が変わる場合は経路数を数え直す。
+- **本番。** 残り5回でも、時間内に3問先までしか読めなければ3、3、3、2、1問と指定できる。実回答を1回ずつ反映し、使った質問位置を消して再計画する。先読みの範囲を超える分の利得や費用は、その回の評価に含まれない。
+
+[ガイドの付録F](./active_query_selector_step_by_step_v18.md#先読みの実測例) では6系統のメソッドを同じ入力で比較している。
 
 ## 3. ユースケース
 
-各例は独立したプログラムである。使いたい例のコード全体を `example.cpp` に、同じ例の入力例を `input.txt` に保存する。同じフォルダにヘッダ `active_query_selector_v11.hpp` を置き、次のように実行できる。
+各例は独立したプログラムである。使いたい例のコード全体を `example.cpp` に、同じ例の入力例を `input.txt` に保存する。同じフォルダに `active_query_selector_v18.hpp` を置く。例31だけは `particle_filter_v12.hpp` も置く。次のコマンドで実行できる。
 
 ```sh
-g++ -std=c++20 -O2 -Wall -Wextra -Wshadow -Wconversion example.cpp -o example
+g++ -std=c++20 -O2 -Wall -Wextra -Wshadow -Wconversion -Wno-expansion-to-defined example.cpp -o example
 ./example < input.txt
 ```
 
-標準入力の数値は各例に記した範囲で、期待値などが浮動小数点数で表現できる値を使う。例中で「実回答」として標準入力から読む値は、実機なら質問を選んで送った後に届く値に置き換える。出力例はGCC 12.2での値である。
+一式を展開した場合は、`examples/s26.cpp` が例26、`s26.in` がその入力、`s26.out` が出力例である。各番号を読み替えて使える。ヘッダのあるフォルダから次のように実行する。
+
+```sh
+g++ -std=c++20 -O2 -I. examples/s26.cpp -o example
+./example < examples/s26.in
+```
+
+標準入力の数値は各例に記した範囲で、期待値などが浮動小数点数で表現できる値を使う。例中で「実回答」として標準入力から読む値は、実機なら質問を選んで送った後に届く値に置き換える。各例の出力は入力例を実行した結果である。末尾の丸めや乱数を使う結果は環境により変わり得る。候補が非空で期限もない例では、`best` に値が入る前提で直接参照する。期限を設ける場合は例14を参照。
 
 | 用途 | 該当するサンプル |
 |---|---|
@@ -148,7 +233,10 @@ g++ -std=c++20 -O2 -Wall -Wextra -Wshadow -Wconversion example.cpp -o example
 | 最終目的を変える | [03 産地の情報量と正答率](#03-陶器の産地を知りたいときと一つだけ言い当てたいとき) ／ [04 来客数の誤差](#04-来客数を予測するためどの指標を確認するか) ／ [05 配車の損失](#05-積み残しと空きスペースの損失から配車前の確認を選ぶ) ／ [06 有料検査と見送り](#06-有料検査を依頼するかそのまま仕分けるか) ／ [20 二つの数値目標](#20-個数と作業時間の二つの予測を同時に改善する) |
 | 複数回・複数件の検査を設計する | [07 版の特定](#07-表示が初めて変わった版を残り手数から逆算して探す) ／ [08 独立な再撮影](#08-同じ場所を何回撮れば色を当てやすくなるか) ／ [11 相関するランプ](#11-単独では情報のない二つのランプを一緒に読む) ／ [17 配線の校正](#17-測定器の恒常的な反転を対象の状態と同時に推定する) ／ [21 回答で解禁される検査](#21-前の回答で次に実施できる検査が変わる) ／ [22 事前に発注する検査の組](#22-二つの検査を結果を見る前にまとめて発注する) |
 | 実データを分布に取り込む | [10 連続値の温度](#10-温度計の連続値からどの箱に近いかを推定する) ／ [15 ロットの切り替え](#15-ロットが替わるたびに過去の観測を引き継がず検査をやり直す) ／ [16 矛盾記録の検出](#16-矛盾したスキャンが混じる記録から失敗した更新だけを検出する) ／ [18 要約で選び生値で更新](#18-測定前は粗い区分で採点し実測後は元の整数値を生かす) |
-| 計算予算に収める | [13 多数候補の絞り込み](#13-大量のアンケート項目を標本で絞ってから精査する) ／ [14 画面の応答期限](#14-画面の応答期限を守り評価が間に合わなければ既定質問を使う) |
+| 計算予算に収める | [13 多数候補の絞り込み](#13-大量のアンケート項目を標本で絞ってから精査する) ／ [14 画面の応答期限](#14-画面の応答期限を守り評価が間に合わなければ既定質問を使う) ／ [32 先読みの手数と実測](#32-先読みの手数と実行時間を測る) |
+| 複数問で情報や精度を得る | [23 水位](#23-二つの境界を順に測って水位を絞る) ／ [24 スイッチの不一致](#24-単独では情報がないスイッチの不一致を調べる) ／ [25 待ち時間](#25-二つの確認で待ち時間を予測する) ／ [28 絞り込みと先読み](#28-温度の境界を絞ってから先読みする) |
+| 何を提出するか決める | [26 有料質問と扉](#26-有料の質問を二回して扉を選ぶ) ／ [27 仕入れ利益](#27-需要を聞いて仕入れの利益を最大にする) ／ [29 質問なしの判断](#29-追加質問ができないときの四つの答え方) ／ [30 検査の見送り](#30-追加検査を省ける条件を表す) |
+| 粒子フィルタと併用する | [31 移動する台車の区画を当てる](#31-particlefilter-と併用して移動する台車の区画を当てる) |
 
 ### 01 辞書の単語を知るには、何文字目を聞くか
 
@@ -166,7 +254,7 @@ CAT CAR CAN DOG DOT
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
@@ -194,6 +282,8 @@ int main() {
     const auto r = s.select(positions);  // 単語全体の情報利得が最大になる位置を選ぶ。
     const auto pos = positions[r.best->index];  // 候補3個・期限なしなのでbestがある。
     std::cout << "column=" << pos + 1 << '\n';
+    const auto predicted = s.answer_probabilities(pos);  // 添字0～25はA～Zの順。
+    std::cout << "P(T)=" << predicted['T' - 'A'] << '\n';  // 実際に聞く前の予測。
     std::cout << r << '\n';  // Resultを直接出力。gainの単位はビット。
 }
 ```
@@ -202,10 +292,11 @@ int main() {
 
 ```text
 column=3
+P(T)=0.4
 best={index=2, gain=1.92193, score=1.92193}, evaluated=3, timed_out=false
 ```
 
-末尾は T、R、N、G の4種類に分かれる。先頭と中央はそれぞれ2種類しかなく、この辞書では末尾を聞くのが最も有利になる。
+末尾は T、R、N、G の4種類に分かれる。`answer_probabilities` の T に対応する要素は、CAT と DOT の2語分で0.4。先頭と中央はそれぞれ2種類しかなく、この辞書では末尾を聞くのが最も有利になる。
 
 ### 02 誤検知のあるセンサーを選び、実測値で確率を更新する
 
@@ -225,7 +316,7 @@ best={index=2, gain=1.92193, score=1.92193}, evaluated=3, timed_out=false
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -256,6 +347,9 @@ int main() {
     const auto sensor = sensors[r.best->index];  // 実際に使うのはこのセンサー。
     std::cout << "sensor=" << (sensor == 0 ? 'A' : 'B') << '\n';
 
+    const auto p = s.answer_probabilities(sensor);  // 今の分布でのセンサーの返答を予測する。
+    std::cout << "p_report_heavy=" << p[1] << '\n';  // 「重い」と報告される確率。
+
     // 全仮説で不可能なら更新失敗。
     if (!s.observe(sensor, static_cast<std::size_t>(y))) {
         std::cout << "inconsistent\n";
@@ -269,10 +363,11 @@ int main() {
 
 ```text
 sensor=B
+p_report_heavy=0.7
 p_heavy=0.964286
 ```
 
-Bで1が出たとき、軽い場合の重みは $1\times 0.1$、重い場合は $3\times 0.9$ に比例する。後者の確率は $2.7/2.8$ になる。
+Bが1を返す確率は、質問前なら $(1\cdot 0.1+3\cdot 0.9)/4=0.7$。実際にBで1が出たとき、軽い場合の重みは $1\times 0.1$、重い場合は $3\times 0.9$ に比例する。後者の確率は $2.7/2.8$ になる。
 
 ### 03 陶器の産地を知りたいときと、一つだけ言い当てたいとき
 
@@ -290,7 +385,7 @@ Bで1が出たとき、軽い場合の重みは $1\times 0.1$、重い場合は 
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -323,6 +418,8 @@ int main() {
     std::cout << "info_cut=" << cuts[info.best->index] << " bits=" << info.best->gain << '\n';
     // こちらは質問前からの正答率の増分。
     std::cout << "hit_cut=" << cuts[hit.best->index] << " gain=" << hit.best->gain << '\n';
+    const int guess = s.most_likely_label(label);  // 未測定時の最有力産地。同率なら小さいID。
+    std::cout << "prior_origin=" << guess << '\n';
 }
 ```
 
@@ -331,9 +428,10 @@ int main() {
 ```text
 info_cut=3 bits=0.721928
 hit_cut=2 gain=0.3
+prior_origin=10
 ```
 
-境界3を聞くと産地30かどうかが確定する。一方、境界2なら「いいえ」で産地20、「はい」で産地10を答えると重み7/10が当たる。質問前の正答率4/10からの増分は0.3、すなわち30パーセントポイントである。
+質問前は産地10と20が重み4で並ぶ。`most_likely_label` は小さい値の10を返す。境界3を聞くと産地30かどうかが確定する。一方、境界2なら「いいえ」で産地20、「はい」で産地10を答えると重み7/10が当たる。質問前の正答率4/10からの増分は0.3、すなわち30パーセントポイントである。
 
 ### 04 来客数を予測するため、どの指標を確認するか
 
@@ -351,11 +449,10 @@ hit_cut=2 gain=0.3
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
-#include <numeric>
 
 // 混雑段階0～3での来客数4個（有限、非負）、選ばれた境界への実回答0または1。
 // 4段階は等確率。
@@ -378,8 +475,7 @@ int main() {
     // 実回答を一度だけ反映する。
     if (!s.observe(q, static_cast<std::size_t>(y))) return 1;
 
-    const auto weight = s.weights();  // この更新後の分布で、最終的な予測人数を計算する。
-    const double estimate = std::inner_product(weight.begin(), weight.end(), visitors.begin(), 0.0);
+    const double estimate = s.mean(value);  // 選択時と同じ人数表を使い、観測後の平均を取る。
     std::cout << "cut=" << q << " expected_visitors=" << estimate << '\n';
 }
 ```
@@ -390,7 +486,7 @@ int main() {
 cut=3 expected_visitors=42
 ```
 
-80人のケースだけを分ける境界3を選ぶ。実回答が0なら、残る3ケースの予測人数は平均の42人。質問の `gain` の単位は人²だが、最後の予測値の単位は人である。
+80人のケースだけを分ける境界3を選ぶ。実回答が0なら、`mean` が返すのは残る3ケースの平均42人。質問の `gain` の単位は人²だが、最後の予測値の単位は人である。
 
 ### 05 積み残しと空きスペースの損失から、配車前の確認を選ぶ
 
@@ -407,11 +503,10 @@ cut=3 expected_visitors=42
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
-#include <limits>
 
 // 空き1個当たりの損失、積み残し1個当たりの損失（いずれも有限・非負）、選んだ確認への実回答0または1。
 // 質問値は荷物数の下限。
@@ -440,18 +535,10 @@ int main() {
     // 選んだ質問への実回答を反映する。
     if (!s.observe(q, static_cast<std::size_t>(y))) return 1;
 
-    const auto weights = s.weights();  // 事後確率を使って実際に送る車を決める。
-    int chosen = capacities.front();
-    double lowest = std::numeric_limits<double>::infinity();
-    for (int capacity : capacities) {
-        double risk = 0;
-        for (std::size_t h = 0; h < loads.size(); ++h) risk += weights[h] * loss(capacity, h);
-        if (risk < lowest) {
-            chosen = capacity;
-            lowest = risk;
-        }
-    }
+    const auto d = s.decide(capacities, loss);  // 観測後に同じ損失関数で配車を決める。
+    const int chosen = capacities[d.index];     // d.index は車の列の位置。積載数はこの値。
     std::cout << "ask_at_least=" << q << " send_capacity=" << chosen << '\n';
+    std::cout << d << '\n';  // 車の位置と、選んだ車での残りの期待損失。
 }
 ```
 
@@ -459,9 +546,10 @@ int main() {
 
 ```text
 ask_at_least=6 send_capacity=12
+{index=2, expected_loss=3}
 ```
 
-入力例では「6個以上か」を聞く。はいなら6・9・12個が等確率で残り、積み残しの損失が重いため12個積める車を選ぶ。ライブラリは質問を選び、サンプル後半が実際の配車を決めている。
+入力例では「6個以上か」を聞く。はいなら6・9・12個が等確率で残り、積み残しの損失が重いため12個積める車を選ぶ。`decide` の `index=2` は車の候補の位置。空きは6・3・0個なので、1個当たりの損失1を掛けた期待損失は3である。
 
 ### 06 有料検査を依頼するか、そのまま仕分けるか
 
@@ -478,7 +566,7 @@ ask_at_least=6 send_capacity=12
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
@@ -505,7 +593,8 @@ int main() {
     // score = 生の利得 − 料金。
     const auto r = s.select_for_decision(tests, padded, loss, cost);
     if (r.best->score <= 0) {  // 聞かない方が同等以上なら、利用側で中止する。
-        std::cout << "skip\n";
+        const auto d = s.decide(padded, loss);  // 検査を省くなら、現在の重みで最終判断する。
+        std::cout << "skip pad=" << padded[d.index] << '\n';  // 1なら強化、0なら普通梱包。
     } else {
         std::cout << "test=" << tests[r.best->index] << '\n';  // 0は精密、1は簡易。
         std::cout << *r.best << '\n';  // Choice単体でもgainとscoreを確認できる。
@@ -520,7 +609,7 @@ test=1
 {index=1, gain=0.6, score=0.55}
 ```
 
-無検査の最小期待損失は1。簡易検査なら誤判定による期待損失が0.4になり、料金を引いた改善は0.55。両方の料金を2に変えると出力は `skip` になる。
+無検査の最小期待損失は1。簡易検査なら誤判定による期待損失が0.4になり、料金を引いた改善は0.55。両方の料金を2に変えると出力は `skip pad=1` になる。これは `decide` が検査なしで強化梱包を選ぶ場合である。
 
 ### 07 表示が初めて変わった版を、残り手数から逆算して探す
 
@@ -537,11 +626,9 @@ test=1
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
-#include <algorithm>
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <cstddef>
 #include <iostream>
-#include <iterator>
 #include <vector>
 
 // 起動できる回数 D（1～3）と実演用の真の変更版（1～4）。
@@ -570,9 +657,8 @@ int main() {
         versions.erase(versions.begin() + static_cast<std::ptrdiff_t>(i));
         --turns;
     }
-    const auto weights = s.weights();  // 最終的に最も重い仮説を提出する。
-    const auto best = std::max_element(weights.begin(), weights.end());
-    std::cout << "guess=" << 1 + std::distance(weights.begin(), best) << '\n';
+    const auto version = s.most_likely_label(label);  // 確率最大の版番号を取得。同率は小さい版。
+    std::cout << "guess=" << version << '\n';
 }
 ```
 
@@ -584,7 +670,7 @@ version=3 best={index=1, gain=0.5, score=0.5}, evaluated=2, timed_out=false, tur
 guess=3
 ```
 
-最初に版2を調べると2候補ずつに分かれる。旧表示なら次は版3、新表示なら版1を起動して特定できる。最初の `gain` は2回を使い終えた時点の改善である。
+最初に版2を調べると2候補ずつに分かれる。旧表示なら次は版3、新表示なら版1を起動して特定できる。最初の `gain` は2回を使い終えた時点の改善である。`most_likely_label` の戻り値は版番号なので、仮説番号のように1を足す必要はない。
 
 ### 08 同じ場所を何回撮れば、色を当てやすくなるか
 
@@ -601,7 +687,7 @@ guess=3
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <cstddef>
 #include <iostream>
 #include <string>
@@ -637,6 +723,7 @@ int main() {
         if (!s.observe(0, y)) return 1;
     }
     std::cout << "p_black=" << s.weights()[1] << '\n';  // 今回の実測後の確率。
+    std::cout << "guess=" << s.most_likely_label(label) << '\n';  // 0は白、1は黒。
 }
 ```
 
@@ -645,9 +732,10 @@ int main() {
 ```text
 shots=3 one_gain=0.3 all_gain=0.396
 p_black=0.8
+guess=1
 ```
 
-3枚の多数決が正しい確率は0.896なので、事前の0.5からの改善は0.396。一方、実際の `110` から得る黒の事後確率は0.8。全観測パターンにわたる平均と、今回だけの結果を区別できる。
+3枚の多数決が正しい確率は0.896なので、事前の0.5からの改善は0.396。一方、実際の `110` から得る黒の事後確率は0.8。今回は黒を表すラベル1を答える。全観測パターンにわたる平均と、今回だけの結果を区別できる。
 
 ### 09 到着時刻の予測から「早い・定刻・遅い」の回答を作る
 
@@ -665,7 +753,7 @@ p_black=0.8
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -732,13 +820,12 @@ reference=11 bits=0.73982
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <iomanip>
 #include <iostream>
-#include <numeric>
 
 // 実測温度と誤差の標準偏差（正）。
 // この例ではどちらも有限で、絶対値が100以内、標準偏差は0.1以上。
@@ -757,8 +844,8 @@ int main() {
     };
     if (!s.observe_log_likelihood(log_like)) return 1;  // 実測1件につき1回だけ反映する。
 
-    const auto w = s.weights();  // 仮説順の事後確率で推定温度を平均する。
-    const double estimate = std::inner_product(w.begin(), w.end(), temperatures.begin(), 0.0);
+    auto temperature = [&](std::size_t h) { return temperatures[h]; };  // 候補ごとの設定温度。
+    const double estimate = s.mean(temperature);  // 実測後の重みで温度を平均する。
     std::cout << std::fixed << std::setprecision(3) << "mean=" << estimate << '\n';
 }
 ```
@@ -769,7 +856,7 @@ int main() {
 mean=20.045
 ```
 
-`z` は「観測値と真の候補の差が、普段の誤差何個分か」を表す。この入力では18度と23度は実測値から等距離で、20度が最も有力になる。
+`z` は「観測値と真の候補の差が、普段の誤差何個分か」を表す。この入力では18度と23度は実測値から等距離で、20度が最も有力になる。`mean` が返す20.045度には、ほかの二つの仮説の重みも反映されている。
 
 ### 11 単独では情報のない二つのランプを一緒に読む
 
@@ -786,7 +873,7 @@ mean=20.045
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
@@ -841,7 +928,7 @@ method=1 p_setting0=0.9
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
@@ -885,7 +972,7 @@ light=1 p_B=0.9
 
 ### 13 大量のアンケート項目を、標本で絞ってから精査する
 
-好みの水準を0～31の整数で表す。「商品レベルがいくつまでなら好むか」を探るために、多数の境界から次の質問を選ぶ。共通の少数標本で候補を絞った結果を、この小さな例では全候補評価とも比較する。
+好みの水準を0から `n-1` までの整数で表す。入力例では0～31である。「商品レベルがいくつまでなら好むか」を探るために、多数の境界から次の質問を選ぶ。共通の少数標本で候補を絞った結果を、この小さな例では全候補評価とも比較する。
 
 **入力形式**　水準数 `n`（2～500）、粗評価の標本予算 `S≥1`、精査候補数 `F≥1`、乱数の初期シード。候補境界は1～`n-1`。
 
@@ -898,7 +985,7 @@ light=1 p_B=0.9
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <cstddef>
 #include <iostream>
 #include <numeric>
@@ -932,8 +1019,7 @@ int main() {
     std::cout << fast << '\n';  // screenedは粗評価件数、evaluatedは精査完了件数。
     if (fast.approximate()) {  // 精査前の時間切れでは返却した利得も概算。
         std::cout << "sample estimate only\n";
-    // 利得は精査済み、候補の一部は未精査。
-    } else if (fast.screened > 0 && fast.evaluated < cuts.size()) {
+    } else if (fast.screened > 0 && fast.evaluated < cuts.size()) {  // 一部の候補は未精査。
         std::cout << "some questions not refined\n";
     }
 }
@@ -965,7 +1051,7 @@ some questions not refined
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <chrono>
 #include <cstddef>
 #include <iostream>
@@ -1032,7 +1118,7 @@ show=5
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <cstddef>
 #include <iostream>
 #include <numeric>
@@ -1061,7 +1147,7 @@ int main() {
         std::iota(cuts.begin(), cuts.end(), std::size_t{1});
         const auto r = s.select(cuts);  // 新しい事前分布で質問を選ぶ。
         const auto q = cuts[r.best->index];  // 期限なし・非空なので質問が得られる。
-        // 本番ではactualの比較を実回答に替える。
+        // 表示された質問値 q に対する実回答を、この例では actual から生成する。
         if (!s.observe(q, actual >= q)) return 1;
         const auto w = s.weights();  // このビューを次ロットのresetまで持ち越さない。
         std::cout << "lot=" << batch + 1 << " cut=" << q << " p_actual=" << w[actual] << '\n';
@@ -1096,7 +1182,7 @@ lot=2 cut=2 p_actual=1
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <cstddef>
 #include <iostream>
 
@@ -1151,7 +1237,7 @@ possible 3
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <cstddef>
 #include <iostream>
 #include <vector>
@@ -1186,6 +1272,7 @@ int main() {
     }
     const auto weights = s.weights();  // 黒に対応する仮説2・3の事後確率を合計する。
     std::cout << "p_black=" << weights[2] + weights[3] << '\n';
+    std::cout << "color=" << s.most_likely_label(label) << '\n';  // 配線の違いをまとめて色を答える。
 }
 ```
 
@@ -1195,6 +1282,7 @@ int main() {
 reference reading=1
 part reading=0
 p_black=1
+color=1
 ```
 
 基準板で配線の向きが分かり、部品色が判明する。2問使えば部品を先に読む順も同点で、入力例では候補順で基準板が先になる。部品だけを同じ配線で何度読んでも、新しい情報は増えない。例08で扱った撮影ごとの独立な誤りとの違いである。
@@ -1214,7 +1302,7 @@ p_black=1
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -1279,7 +1367,7 @@ meter=0 p_types=0 0 1
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -1343,7 +1431,7 @@ left bits=1
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
@@ -1408,12 +1496,10 @@ question=1 combined_gain=5
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
-#include <algorithm>
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
-#include <iterator>
 #include <string>
 
 // 最初に返った材質（紙0・布1）と、その材質の専用試験の実回答（0または1）。
@@ -1437,8 +1523,7 @@ int main() {
     const auto r = s.select_for_accuracy(legal, label);
     const int q = legal[r.best->index];  // 質問値1または2が対応する専用試験。
     if (!s.observe(q, reading)) return 1;  // 今選んだ試験の実回答を反映する。
-    const auto w = s.weights();  // 確定した種類を仮説番号で取り出す。
-    const auto id = std::distance(w.begin(), std::max_element(w.begin(), w.end()));
+    const auto id = s.most_likely_hypothesis();  // 確定した種類を仮説番号で取り出す。
     std::cout << "test=" << (q == 0 ? "material" : names[material]) << " class=" << id << '\n';
 }
 ```
@@ -1449,7 +1534,7 @@ int main() {
 test=cloth_weave class=2
 ```
 
-最初の回答が布なら、紙の試験は一度も候補に入らない。この運用は1問ごとの再選択。回答によって合法手が変わる全期間の最適計画を `select_for_accuracy_plan` にそのまま渡すことはできない。
+最初の回答が布なら、紙の試験は一度も候補に入らない。この運用は1問ごとの再選択。回答によって合法手が変わる全期間の最適計画を、残りの質問が常に使えることを仮定する先読みメソッドにそのまま渡すことはできない。
 
 ### 22 二つの検査を、結果を見る前にまとめて発注する
 
@@ -1466,7 +1551,7 @@ test=cloth_weave class=2
 **コード**
 
 ```cpp
-#include "active_query_selector_v11.hpp"  // 能動的クエリ選択の本体。
+#include "active_query_selector_v18.hpp"  // 能動的クエリ選択の本体。
 #include <array>
 #include <cstddef>
 #include <iostream>
@@ -1506,3 +1591,669 @@ order=2+3 gain=0.5
 ```
 
 境界2・3の組なら、区別できずに残るのは段階0と1だけ。その組では重み2の段階1を答え、他の2段階は特定できるため、平均正答率は9/10。質問前の4/10から0.5改善する。確率的な検査にもこの表現を使えるが、その場合は2件の**同時確率**を用意する（例11）。
+
+### 23 二つの境界を順に測って水位を絞る
+
+水位は0〜7の8段階。境界を指定して「ここまで水が来ているか」を2回だけ測れる。どの水位も同じくらいありそうなら、測定後に残る不確かさを小さくするにはどうすればよいか。今回は一つに決めつけず、残る可能性を全部表示する。
+
+**入力形式**　実験用の水位を表す整数1個（0〜7）。実際の水位は、質問が決まった後に回答を作るためだけに使う。
+
+**入力例**
+
+```text
+5
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+
+int main() {
+    std::size_t actual;  // 実験用の正解。セレクターには教えない。
+    if (!(std::cin >> actual) || actual >= 8) return 1;
+    auto test = [](std::size_t h, int cut) { return h >= static_cast<std::size_t>(cut); };
+    ActiveQuerySelector s(8, 2, test);  // 水位0～7を等確率とし、回答は「以上」なら1。
+    std::vector<int> cuts{1, 2, 3, 4, 5, 6, 7};
+    for (std::size_t left = 2; left > 0; --left) {
+        const auto r = s.select_plan(cuts, left);  // 残り全体で水位の情報量を最大にする。
+        if (!r.best) return 1;  // 選べる質問がなければ添字は使えない。
+        const auto i = r.best->index;  // 現在の候補列での位置。
+        const auto q = cuts[i];
+        const auto p = s.answer_probabilities(q);  // 質問する前の「未満、以上」の確率。
+        const bool y = test(actual, q);  // 実機ではこの行を水位計の読み取りに置き換える。
+        std::cout << "cut=" << q << " p_yes=" << p[1] << " y=" << y << '\n';
+        if (!s.observe(q, y)) return 1;  // ここで初めて重みが変わる。
+        cuts.erase(cuts.begin() + static_cast<std::ptrdiff_t>(i));  // 使用済みの位置を除く。
+    }
+    const auto w = s.weights();  // 水位の番号順に残った確率を参照する。
+    for (std::size_t h = 0; h < w.size(); ++h)
+        if (w[h] > 0) std::cout << "level=" << h << " p=" << w[h] << '\n';
+}
+```
+
+**出力例**
+
+```text
+cut=4 p_yes=0.5 y=1
+cut=6 p_yes=0.5 y=0
+level=4 p=0.5
+level=5 p=0.5
+```
+
+1回目は4以上、次に6未満と分かる。どちらの質問も、聞く前の回答1の確率が0.5になる。2問後は4と5が等確率で残る。`most_likely_hypothesis()` なら4が返るが、推定の幅も必要ならこの例のように `weights()` を読む。
+
+### 24 単独では情報がないスイッチの不一致を調べる
+
+3個のスイッチの状態を一つずつ読める。知りたいのは0番と1番が違う状態かどうか。2番は関係がない。どれを一つ読んでも残りが不明なので、不一致の確率は半分のままである。2回の読み取りをまとめて評価してみよう。
+
+**入力形式**　右端から0番、1番、2番のオンをそれぞれ1、2、4として足した値（0〜7）。例えば5は0番と2番だけがオンである。
+
+**入力例**
+
+```text
+5
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+
+int main() {
+    std::size_t actual;
+    if (!(std::cin >> actual) || actual >= 8) return 1;
+    auto bit = [](std::size_t h, int j) { return (h >> j) & 1U; };  // 右端が0番のスイッチ。
+    auto label = [&](std::size_t h) { return bit(h, 0) ^ bit(h, 1); };  // 不一致なら1。
+    ActiveQuerySelector s(8, 2, bit);  // 3個のオン・オフの全8通り。1問で1個読める。
+    std::vector<int> switches{2, 0, 1};  // 判定に無関係な2番を意図的に先頭に置く。
+    const auto one = s.select_for_target(switches, label);  // 1問だけでは全て同点になる。
+    std::cout << "one=" << switches[one.best->index] << " bits=" << one.best->gain << '\n';
+    for (std::size_t left = 2; left > 0; --left) {
+        const auto r = s.select_for_target_plan(switches, label, left);  // 組み合わせを考慮。
+        const auto i = r.best->index;  // 常に候補があり、時間制限も設けていない。
+        const int q = switches[i];
+        std::cout << "read=" << q << " bits=" << r.best->gain << '\n';
+        if (!s.observe(q, bit(actual, q))) return 1;  // 実際に読めた1個の状態だけを反映。
+        switches.erase(switches.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    std::cout << "different=" << s.most_likely_label(label) << '\n';  // 不一致の有無を答える。
+}
+```
+
+**出力例**
+
+```text
+one=2 bits=0
+read=0 bits=1
+read=1 bits=1
+different=1
+```
+
+1問の評価では全て0ビットで、列の先頭にある2番を選ぶ。2問の評価では0番を先に選び、次に1番を読む。`^` は二つのビットが違うと1になる演算なので、入力例では不一致を表す1を答える。最初の1ビットは2問分、次の1ビットは残る1問分の見込みである。
+
+### 25 二つの確認で待ち時間を予測する
+
+整理券の待ち時間は2、3、5、12、13、30分のいずれかで等確率。案内係に「あと何分以上か」を2回まで確認できる。予測のずれを二乗した値の平均が小さくなるよう質問し、最後に小数も許して予測する。
+
+**入力形式**　実演用のシナリオ番号（0〜5）。例えば0は待ち時間が2分のケース。質問で指定する境界の単位は分。
+
+**入力例**
+
+```text
+0
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+
+int main() {
+    std::size_t actual;
+    if (!(std::cin >> actual) || actual >= 6) return 1;
+    const std::array minutes{2, 3, 5, 12, 13, 30};  // 仮説番号から待ち時間への対応。
+    auto value = [&](std::size_t h) { return minutes[h]; };  // 予測したい量は番号ではなく分。
+    auto test = [&](std::size_t h, int q) { return value(h) >= q; };  // q分以上か。
+    ActiveQuerySelector s(minutes.size(), 2, test);  // 各シナリオは等確率。
+    std::vector<int> limits{3, 5, 12, 13, 30};
+    for (std::size_t left = 2; left > 0; --left) {
+        const auto r = s.select_for_squared_error_plan(limits, value, left);  // 最終誤差を評価。
+        const auto i = r.best->index;  // 期限なし、候補あり。gain の単位は分の二乗。
+        const int q = limits[i];
+        const bool y = test(actual, q);
+        std::cout << "limit=" << q << " yes=" << y << '\n';
+        if (!s.observe(q, y)) return 1;  // 得られた回答で予測の重みを更新。
+        limits.erase(limits.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    std::cout << "minutes=" << s.mean(value) << '\n';  // 小数の予測を許すなら重み付き平均。
+}
+```
+
+**出力例**
+
+```text
+limit=12 yes=0
+limit=5 yes=0
+minutes=2.5
+```
+
+12分未満、続いて5分未満と分かると、2分と3分だけが残る。`mean(value)` の予測は2.5分である。候補番号を平均すると0.5となって単位が違う。計画と予測に同じ `value` を渡すことが大切である。
+
+### 26 有料の質問を二回して扉を選ぶ
+
+扉A、B、C、Dを順に0、1、2、3とする。景品はどれか1枚の奥にあり、各扉の確率は等しい。番号が指定した境界以上かを必ず2回聞き、最後に1枚を開ける。外すと100点を失い、境界1、2、3の料金は順に1、0、2点である。質問を出力してから返事を読むため、対話問題に近い形で使える。
+
+**入力形式**　選ばれた2問への実回答を順に2個。はいなら1、いいえなら0。実際の対話では相手の規約に合わせ、質問以外の表示は標準エラーなどに分ける。
+
+**入力例**
+
+```text
+1 0
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+
+int main() {
+    const std::array doors{'A', 'B', 'C', 'D'};  // 最終行動は1枚の扉を開けること。
+    auto test = [](std::size_t h, std::size_t cut) { return h >= cut; };  // 扉番号が境界以上か。
+    auto loss = [&](char door, std::size_t h) { return door == doors[h] ? 0 : 100; };
+    auto cost = [](std::size_t cut) { return std::array{0, 1, 0, 2}[cut]; };  // 境界1,2,3の料金。
+    ActiveQuerySelector s(4, 2, test);  // 中身のある扉は等確率。
+    std::vector<std::size_t> cuts{1, 2, 3};
+    int paid = 0;
+    for (std::size_t left = 2; left > 0; --left) {
+        const auto r = s.select_for_decision_plan(cuts, doors, loss, left, cost);  // 手数、費用の順。
+        if (!r.best) return 1;  // 未評価なら質問を取り出さない。
+        const auto i = r.best->index;  // 質問の位置を取得する。
+        const auto cut = cuts[i];
+        std::cout << "ask=" << cut << " score=" << r.best->score << std::endl;  // 質問を送る。
+        std::size_t y;
+        if (!(std::cin >> y) || y > 1) return 1;  // 送った質問に対する実回答だけを読む。
+        paid += cost(cut);  // 実際の経路で支払った料金を別に記録。
+        if (!s.observe(cut, y)) return 1;  // 矛盾した回答ならここで終了する。
+        cuts.erase(cuts.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    const auto d = s.decide(doors, loss);  // 最終行動の期待損失に支払い済みの料金は含まない。
+    std::cout << "door=" << doors[d.index] << " loss=" << d.expected_loss
+              << " paid=" << paid << '\n';
+}
+```
+
+**出力例**
+
+```text
+ask=2 score=73.5
+ask=3 score=48
+door=C loss=0 paid=2
+```
+
+最初の境界2が「いいえ」なら次は境界1、「はい」なら境界3で場所が決まる。今すぐ開ける場合の期待損失は75で、料金の見込みは $(1+2)/2=1.5$。最初の `score` は73.5である。
+
+入力例は「はい、いいえ」なのでCを開ける。実際に支払う料金は2、開け間違いの期待損失は0。2問目の `score=48` は残りの判断を50点改善し、料金が2点かかるという意味である。最初の73.5に加算しない。
+
+### 27 需要を聞いて仕入れの利益を最大にする
+
+商品を1個2円で仕入れ、5円で売る。売れ残りに価値はない。需要が10、30、50、80個の相対重みは順に2、4、3、1。無料調査を2回行ってから、20、40、60個の中で最も期待利益が高い仕入れ量を選ぶ。需要を正確に当てること自体には賞金がない。
+
+**入力形式**　実演用の需要シナリオ番号（0〜3）。入力例の2は需要50個を表す。
+
+**入力例**
+
+```text
+2
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+#include <algorithm>
+
+int main() {
+    std::size_t actual;
+    if (!(std::cin >> actual) || actual >= 4) return 1;
+    const std::array demand{10, 30, 50, 80};
+    const std::array orders{20, 40, 60};  // 仕入れ可能な数量。
+    auto test = [&](std::size_t h, int q) { return demand[h] >= q; };  // 需要の下限を確認。
+    auto loss = [&](int order, std::size_t h) {  // 利益を最大化するため、符号を反転して渡す。
+        return 2 * order - 5 * std::min(order, demand[h]);
+    };
+    ActiveQuerySelector s(std::array{2, 4, 3, 1}, 2, test);  // 需要順の相対重み。
+    std::vector<int> cuts{30, 50, 80};
+    const auto now = s.decide(orders, loss);  // 何も聞かずに発注した場合。
+    std::cout << "before=" << orders[now.index] << " profit=" << -now.expected_loss << '\n';
+    for (std::size_t left = 2; left > 0; --left) {
+        const auto r = s.select_for_decision_plan(cuts, orders, loss, left);  // 調査費用は0。
+        const auto i = r.best->index;  // 期限なしで残り候補から選んだ位置。
+        const int q = cuts[i];
+        std::cout << "ask=" << q << " gain=" << r.best->gain << '\n';
+        if (!s.observe(q, test(actual, q))) return 1;  // 調査結果で需要の見込みを更新。
+        cuts.erase(cuts.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    const auto d = s.decide(orders, loss);  // 同じ行動候補と損失で発注する。
+    std::cout << "order=" << orders[d.index] << " profit=" << -d.expected_loss << '\n';
+}
+```
+
+**出力例**
+
+```text
+before=40 profit=70
+ask=30 gain=17
+ask=50 gain=11.25
+order=60 profit=142.5
+```
+
+質問前は40個を仕入れたときの平均利益が70円。2問の価値は平均17円である。実際に30個以上、50個以上と分かった後は、需要50個と80個が重み3対1で残る。60個を仕入れると利益は130円または180円で、平均142.5円になる。`loss` に渡したのは利益の符号を反転した値なので、利益の表示では `-d.expected_loss` とする。
+
+### 28 温度の境界を絞ってから先読みする
+
+温度を0〜15の16段階で管理し、「指定した段階以上か」を2回測れる。境界は1〜15の15個。先読みが高価なので、1問だけの情報利得で境界を絞る。本例では全候補版とも比べ、仮説を全て使っても候補を絞る影響が残ることを確かめる。
+
+**入力形式**　標本予算 `samples` と精査候補数 `finalists` は正の整数。最後に乱数器の種（`unsigned` の範囲）を与える。
+
+**入力例**
+
+```text
+16 1 42
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+#include <random>
+
+int main() {
+    std::size_t samples, finalists;
+    unsigned seed;
+    if (!(std::cin >> samples >> finalists >> seed) || !samples || !finalists) return 1;
+    std::mt19937 rng(seed);
+    auto test = [](std::size_t h, std::size_t q) { return h >= q; };  // 温度段階が境界以上か。
+    ActiveQuerySelector s(16, 2, test);  // 0～15の16段階。
+    std::vector<std::size_t> cuts;
+    for (std::size_t i = 1; i < 16; ++i) cuts.push_back(i);
+    const auto r = s.select_screened_plan(cuts, samples, finalists, 2, rng);  // 2問分の計画。
+    if (!r.best) return 1;  // 期限などで結果がなければ参照しない。
+    std::cout << "shortlist=" << cuts[r.best->index] << '\n';  // 添字は元の列のもの。
+    std::cout << r << '\n';  // turns、screened、evaluated、approximate も確認する。
+    const auto full = s.select_plan(cuts, 2);  // 比較用に、絞らない場合も計算する。
+    std::cout << "full=" << cuts[full.best->index] << " bits=" << full.best->gain << '\n';
+}
+```
+
+**出力例**
+
+```text
+shortlist=7
+best={index=6, gain=1.27178, score=1.27178}, evaluated=2, timed_out=false, turns=2, screened=15, approximate=false
+full=8 bits=2
+```
+
+この入力の標本予算16は有効仮説数と同じなので、最初の順位付けに全仮説が使われる。`finalists=1` でも手数が2なので2候補が残る。境界7と8の両方を使う場合、順序は同点で、元の列で先にある7が選ばれる。残る区間の大きさは7、1、8。全候補なら境界8の後に4か12を選んで4段階ずつに分けられる。`approximate=false` でも、この差は残る。
+
+### 29 追加質問ができないときの四つの答え方
+
+計測が終了し、値が0、10、20の3通りに絞られた。仮説番号を当てる場合、区分を当てる場合、実数を予測する場合、許された3個の値から選ぶ場合で、何を提出すべきか比べる。
+
+**入力形式**　値0、10、20の順に非負の整数重みを3個（`int` の範囲）。少なくとも1個を正とする。すでに観測で更新したセレクターがあれば再構築せず、同じ判断用メソッドを呼べる。
+
+**入力例**
+
+```text
+40 35 25
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+#include <algorithm>
+
+int main() {
+    std::array<int, 3> weights{};
+    if (!(std::cin >> weights[0] >> weights[1] >> weights[2])) return 1;
+    if (std::ranges::min(weights) < 0 || std::ranges::max(weights) == 0) return 1;
+    auto test = [](std::size_t h, std::size_t q) { return h >= q; };
+    ActiveQuerySelector s(weights, 2, test);  // ここでは追加の測定ができない。
+    const std::array levels{0, 10, 20};  // 予測対象の量。提出可能な値もこの3種類だけ。
+    auto value = [&](std::size_t h) { return levels[h]; };
+    auto group = [](std::size_t h) { return h == 0 ? 10 : 20; };  // 0は区分10、残りは区分20。
+    auto loss = [&](int x, std::size_t h) {  // 許された値から二乗誤差の小さいものを選ぶ。
+        const int error = x - value(h);
+        return error * error;
+    };
+    std::cout << "hypothesis=" << s.most_likely_hypothesis() << '\n';  // 単独で最多の仮説番号。
+    std::cout << "group=" << s.most_likely_label(group) << '\n';  // 合計で最多の区分の値。
+    std::cout << "mean=" << s.mean(value) << '\n';  // 実数を自由に答えられるならこの値。
+    const auto d = s.decide(levels, loss);  // 提出可能な行動だけを比較。
+    std::cout << "submit=" << levels[d.index] << " loss=" << d.expected_loss << '\n';
+}
+```
+
+**出力例**
+
+```text
+hypothesis=0
+group=20
+mean=8.5
+submit=10 loss=65
+```
+
+| 求めるもの | 結果 | 理由 |
+|---|---:|---|
+| 仮説番号 | 0 | 単独で最大の重み40 |
+| 区分の値 | 20 | 値10と20をまとめると重み60 |
+| 制約のない実数 | 8.5 | 0、10、20の重み付き平均 |
+| 提出できる値 | 10 | 8.5に最も近く、期待二乗誤差は $0.4\cdot 100+0.35\cdot 0+0.25\cdot 100=65$ |
+
+区分IDと提出値に同じ数字があっても、その意味は別である。`decide` が返すのは位置1であり、提出する数値は `levels[1]` の10となる。
+
+### 30 追加検査を省ける条件を表す
+
+製品の型は0、1、2で、事前の重みは2、1、1。型を間違えると損失100。型が1以上かの検査は料金1、2以上かの検査は料金2。最大2回まで調べられるが、型が分かったら追加費用を払いたくない。時間経過で状況が変わらず、検査をしない枠があってよい場合を扱う。
+
+**入力形式**　実演用の型番号を1個（0〜2）。出力の `slot=0` は検査を見送る枠、1と2はその境界での検査を表す。
+
+**入力例**
+
+```text
+0
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の評価と仮説の重みの更新に使う。
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include <vector>
+
+int main() {
+    std::size_t actual;
+    if (!(std::cin >> actual) || actual >= 3) return 1;
+    auto test = [](std::size_t h, int q) { return q == 0 ? false : static_cast<int>(h) >= q; };
+    auto cost = [](int q) { return q; };  // 0は何もせず、必ず回答0、料金も0。
+    const std::array actions{0, 1, 2};
+    auto loss = [](int a, std::size_t h) { return a == static_cast<int>(h) ? 0 : 100; };
+    ActiveQuerySelector s(std::array{2, 1, 1}, 2, test);  // 3種類の製品の初期重み。
+    std::vector<int> tests{1, 2, 0, 0};  // 実検査を先に並べ、空き枠を手数と同じ数だけ置く。
+    for (std::size_t left = 2; left > 0; --left) {
+        const auto r = s.select_for_decision_plan(tests, actions, loss, left, cost);  // 枠数は固定。
+        const auto i = r.best->index;  // 空き枠も候補なので、期限なしなら結果がある。
+        const int q = tests[i];
+        std::cout << "slot=" << q << " score=" << r.best->score << '\n';
+        if (q != 0 && !s.observe(q, test(actual, q))) return 1;  // 空き枠では観測しない。
+        tests.erase(tests.begin() + static_cast<std::ptrdiff_t>(i));  // 空き枠も1位置を消費。
+    }
+    const auto d = s.decide(actions, loss);  // 未使用枠があっても同じ基準で提出。
+    std::cout << "type=" << actions[d.index] << '\n';
+}
+```
+
+**出力例**
+
+```text
+slot=1 score=48
+slot=0 score=0
+type=0
+```
+
+先読みが使う2枠のそれぞれに、費用0で必ず回答0の候補を用意しておく。まず1以上か調べると、半分の確率で型0に決まる。残る半分のときだけ料金2の検査が必要で、料金の平均は $1+0.5\cdot 2=2$。質問前の期待損失50からこれを引き、最初の `score` は48になる。
+
+入力例の答えは「いいえ」なので、2枠目は空ける。入力を2に変えると、2枠目で実際に検査する。空き枠も1位置だけ消す。空き枠を一度選んだだけで、後続の全ての枠まで不要とは限らない。
+
+### 31 ParticleFilter と併用して移動する台車の区画を当てる
+
+倉庫の台車が、0～7の番号の付いた8地点を順に巡回する。台車は1回の測定につき1地点進み、7の次は0に戻る。初期位置は8地点のどこも同じ確率である。各回の目標は、**移動直後の台車がいる区画を一つ答えて、当たる確率を高くすること**。回答するときは、同じ区画にある二つの地点を区別しなくてよい。
+
+| 区画 | 含まれる地点 | その区画のセンサーの正答率 |
+|---|---|---|
+| 0 | 0、1 | 95% |
+| 1 | 2、3 | 90% |
+| 2 | 4、5 | 85% |
+| 3 | 6、7 | 80% |
+
+各回に使えるセンサーは一つ。センサーを選び、台車が1地点進んでから「この区画にいるか？」を測る。各センサーは表の確率で正しく答え、残りの確率で逆を答える。誤りは測定ごとに独立とする。使ったセンサーを次の回も選べる。
+
+**何を粒子に持たせるか。** 区画0にいるとだけ分かっても、地点0から進めばまだ区画0、地点1から進めば区画1である。そこで `ParticleFilter` の粒子には地点を保存する。`ActiveQuerySelector` には、各粒子が次に入る区画を `label` で伝え、`select_for_accuracy` で今回の正答率の改善を比べる。粒子番号を答えにすると、同じ区画を示す粒子が別々の答えになってしまう。
+
+**入力形式**　測定回数 `t`（正の整数）に続き、実際の回答を順に `t` 個与える。`1` は「いる」、`0` は「いない」。各回答は、その回にプログラムが選んだセンサーからの返事である。例では再現用に乱数の種を42に固定する。実機ではセンサーを選んでから測定して回答を受け取る。
+
+**入力例**
+
+```text
+3
+0 1 0
+```
+
+**コード**
+
+`active_query_selector_v18.hpp` と [particle_filter_v12.hpp](./particle_filter_v12.hpp) を `example.cpp` と同じフォルダに置く。第3章冒頭のコマンドで実行できる。
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問の比較に使う。
+#include "particle_filter_v12.hpp"        // 地点と重みの管理に使う。
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <iomanip>
+#include <iostream>
+#include <random>
+
+struct Cart {
+    using Particle = int;  // 1粒子は、台車がいると仮定した地点0～7。
+    struct Observation {
+        int sensor;  // 実際に選んだ区画の番号。
+        int answer;  // 1 は「いる」、0 は「いない」。
+    };
+
+    Particle sample(std::mt19937_64& rng) const {
+        return static_cast<int>(rng() % 8);  // 初期地点を等確率で引く。
+    }
+
+    static int next(int x) {
+        return (x + 1) % 8;  // 質問の比較と実際の移動で同じ規則を使う。
+    }
+
+    static double yes(int x, int sensor) {
+        constexpr std::array accuracy{0.95, 0.90, 0.85, 0.80};
+        const double a = accuracy[sensor];
+        return x / 2 == sensor ? a : 1.0 - a;  // 測定時の地点から回答1の確率を返す。
+    }
+
+    void transition(Particle& x, const Observation&, std::mt19937_64&) const {
+        x = next(x);  // pf.observe が尤度の計算前に1回進める。
+    }
+
+    double likelihood(int x, const Observation& o) const {
+        const double p = yes(x, o.sensor);  // x はすでに移動後。ここでは進めない。
+        return o.answer == 1 ? p : 1.0 - p;  // 実際の回答が出た確率。
+    }
+};
+
+int main() {
+    int t;
+    if (!(std::cin >> t) || t < 1) return 1;
+
+    ParticleFilter<Cart>::Param param;  // transition を持つので動的な状態を扱う。
+    param.count = 4096;                 // 地点の分布を4096個の粒子で近似する。
+    param.ess_ratio = 0.8;              // 有効サンプルサイズが粒子数の80%未満なら再抽出。
+    ParticleFilter<Cart> pf(Cart{}, param, std::mt19937_64{42});  // 初期粒子を生成する。
+
+    auto future = [&pf](std::size_t h) {
+        return Cart::next(pf.particles()[h]);  // 最新の粒子から次の地点を計算するだけ。
+    };
+    auto predict = [&](std::size_t h, int sensor) {
+        return Cart::yes(future(h), sensor);  // 移動後に回答1が出る確率を返す。
+    };
+    auto label = [&](std::size_t h) {
+        return future(h) / 2;  // 当てたいのは測定時の区画。粒子番号では集計しない。
+    };
+
+    const std::array sensors{0, 1, 2, 3};
+    ActiveQuerySelector selector(pf.weights(), 2, predict);  // 通常の重みと回答数を渡す。
+    std::cout << std::fixed << std::setprecision(3);
+
+    for (int i = 0; i < t; ++i) {
+        if (i > 0) selector.reset(pf.weights());  // 前回の観測を反映した重みを読み直す。
+
+        const auto r = selector.select_for_accuracy(sensors, label);  // 今回の正答率で比較。
+        if (!r.best) return 1;                                      // 候補がなければ終了。
+        const int sensor = sensors[r.best->index];                  // 選ばれたセンサー。
+
+        int answer;
+        if (!(std::cin >> answer) || (answer != 0 && answer != 1)) return 1;
+
+        const auto update = pf.observe({sensor, answer});  // 移動と観測を一度だけ反映する。
+        if (!update.ok) return 1;                          // 更新できなければ先に進まない。
+
+        std::array<double, 4> mass{};
+        pf.for_each_weighted([&](int x, double w) {  // 更新後の全粒子を読む。
+            mass[x / 2] += w;                       // 今いる区画ごとに重みを足す。
+        });
+        const auto best = std::max_element(mass.begin(), mass.end());
+        std::cout << "sensor=" << sensor
+                  << " zone=" << (best - mass.begin())
+                  << " prob=" << *best
+                  << " resampled=" << update.resampled << '\n';  // 再抽出した回は1。
+    }
+}
+```
+
+**出力例**
+
+```text
+sensor=0 zone=2 prob=0.335 resampled=0
+sensor=2 zone=2 prob=0.728 resampled=1
+sensor=2 zone=3 prob=0.687 resampled=1
+```
+
+**出力の読み方**　`sensor` は調べた区画、`zone` は回答を受け取ってから選んだ区画、`prob` はその区画に集まった重みの合計である。初回は区画0で「いない」と聞き、区画2を答える。2回目は区画2で「いる」と聞き、その区画の確率が約72.8%になる。3回目は同じセンサーから「いない」と返る。台車はその間にも進んでいるので、今度は区画3が最も有力になる。
+
+**なぜ2回目はセンサー2を選ぶのか。** 2回目の移動後に各区画にいる確率を、測定前の粒子から見積もると、区画0から順に約16.6%、18.7%、32.1%、32.6%となる。何も聞かずに区画3を答えると、当たる確率は約32.6%。ここで区画2のセンサーが「いる」と言えば区画2、「いない」と言えば区画3を答える。正しく答えられる確率は、丸めた値を使うと $0.321\cdot 0.85+0.326\cdot 0.85=0.54995$ で約55%になる。区画3のセンサーは正答率が80%なので、この二つを見分けるには区画2のセンサーが有利である。区画0と1のセンサーは精度が高くても、ここでは区画2と3を見分けられない。
+
+この例では区画と確率を両方表示するため、更新後の粒子を区画ごとに集計している。区画だけが必要なら、`selector.reset(pf.weights())` で同期し、`pf.particles()[h] / 2` を返す現在地点用のラベル関数を `most_likely_label` に渡せる。質問選択用の `label` は次の地点を表すため、更新後の提出には使わない。
+
+#### 組み合わせるときの確認点
+
+- **予測と更新を同じ時刻にそろえる。** 地点1にいる粒子なら、質問の比較中は地点2を仮定し、`predict` も `label` も区画1を使う。実際の粒子はまだ地点1である。`pf.observe` 内の `transition` が地点2に進め、その後に `likelihood` が呼ばれる。更新後の集計に `future` を使うと、さらに1回進んだ地点を答えてしまう。
+- **重みと粒子を対応させる。** 有効サンプルサイズは、少数の粒子に重みが集中するほど小さくなる指標。この例では `pf.observe` の開始時に基準を下回ると、有力な粒子を複製してから移動する。`resampled=1` がその印である。古い粒子一覧を保存したまま新しい重みを組み合わせない。例では `pf` を参照し、毎回 `pf.particles()` から読む。
+- **更新の担当を決める。** `selector.reset` は重みの読み直しで、実回答は `pf.observe` にだけ渡す。`selector.observe` だけでは粒子は動かない。両方で重みを別々に更新する必要もない。
+- **数値の意味を区別する。** `r.best->gain` は回答を得る前に見積もった今回の正答率の改善量、`prob` は実回答を得た後の推定確率である。粒子は標本なので、同じ初期確率でも個数にはばらつきがある。粒子数や乱数の種が変われば質問や推定値も変わり得る。
+- **移動先がランダムな場合。** この例の `next` では移動先が一つに決まる。例えば「停止」と「1地点進む」の両方が起こり得るなら、質問を比較するために各粒子を2通りに分け、元の重みにそれぞれの移動確率を掛ける方法がある。分けた後の地点から回答確率と区画を計算する。候補を評価するたびに `predict` や `label` の中で別々に乱数を引くと、同じ粒子でも評価に使う地点が食い違う。
+
+### 32 先読みの手数と実行時間を測る
+
+水位を0〜127の128段階で表す。センサーは「水位は指定した境界以上か」に対して、毎回独立に12.5%の確率で逆の答えを返す。選べる境界は10、20、…、100の10個。どの水位と境界の組み合わせでも、「はい」「いいえ」の両方が起こり得る。質問を1回選ぶのに50 ms使えるとしたら、何問先まで調べられるだろうか。
+
+**入力形式**　試す最大の深さを1〜4の整数で指定する。意図せず長い計測を始めないよう、この例に限って上限を4とした。毎回同じ水位分布から計算し、センサーへの問い合わせは行わない。
+
+**入力例**
+
+```text
+4
+```
+
+**コード**
+
+```cpp
+#include "active_query_selector_v18.hpp"  // 質問ごとの情報利得を先読みする。
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <iomanip>
+#include <iostream>
+
+int main() {
+    std::size_t limit;
+    if (!(std::cin >> limit) || limit < 1 || limit > 4) return 1;  // この計測例だけの上限。
+    const std::array<std::size_t, 10> cuts{10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+    auto predict = [](std::size_t h, std::size_t cut) {  // 水位 h が境界 cut 以上かを測る。
+        return h >= cut ? 0.875 : 0.125;  // 回答1が返る確率。各回の誤差は独立とする。
+    };
+    ActiveQuerySelector s(128, 2, predict);  // 水位は0～127の等確率、回答は0か1。
+    using Clock = std::chrono::steady_clock;
+    std::size_t paths = 1;  // まだ何も聞いていないとき、空の経路が1本ある。
+
+    for (std::size_t d = 1; d <= limit; ++d) {
+        paths *= (cuts.size() - d + 1) * 2;  // 残った質問の数と、回答の種類数を掛ける。
+        std::array<double, 7> ms{};
+        for (std::size_t i = 0; i < ms.size(); ++i) {
+            const auto start = Clock::now();
+            const auto r = s.select_plan(cuts, d);  // 期限なしでこの深さだけを評価する。
+            const auto stop = Clock::now();
+            if (!r.best || r.timed_out || r.turns != d || r.evaluated != cuts.size()) {
+                return 1;  // この例では全10候補を指定の深さで調べた結果だけを採用する。
+            }
+            ms[i] = std::chrono::duration<double, std::milli>(stop - start).count();
+            if (i == 0) {
+                std::cout << "turns=" << r.turns << " paths=" << paths  // 末端の経路数の概算。
+                          << " gain=" << std::fixed << std::setprecision(4)
+                          << r.best->gain << '\n';  // 最初の1問から最後までの情報利得（ビット）。
+            }
+        }
+        std::sort(ms.begin(), ms.end());
+        std::cerr << "turns=" << d << " median_ms=" << ms[ms.size() / 2] << '\n';
+        // 実際の質問は送らない。observe を呼ばず、どの深さも同じ重みで比べる。
+    }
+}
+```
+
+**標準出力例**
+
+```text
+turns=1 paths=20 gain=0.4548
+turns=2 paths=360 gain=0.9075
+turns=3 paths=5760 gain=1.3501
+turns=4 paths=80640 gain=1.7193
+```
+
+`turns` は結果を評価した深さ、`paths` は全候補と全回答を展開したときの末端の経路数、`gain` はその深さまでの情報利得である。`paths` は[2.6節](#26-先読みの手数の目安)の式でこのプログラムが計算した値である。ライブラリの `r.evaluated` は各行とも10になる。これは、最初の質問として10候補をすべて比較できたことを表す。
+
+**計測結果の読み方**　標準エラー出力に、各深さで7回測った時間の中央値をミリ秒単位で出す。7個を小さい順に並べた4番目が中央値である。次の表は Linux、AMD EPYC 7763、GCC 14.2、C++20、`-O2`、単一スレッドで、このプログラムを3回実行したときの中央値の範囲である。
+
+| 先読み | 経路数 | 前の深さからの経路数の倍率 | 実測時間 |
+|---:|---:|---:|---:|
+| 1問 | 20 | — | 約0.0139〜0.014 ms |
+| 2問 | 360 | 18倍 | 約0.0893〜0.0904 ms |
+| 3問 | 5,760 | 16倍 | 約1.21〜1.31 ms |
+| 4問 | 80,640 | 14倍 | 約17.4〜18 ms |
+
+2問で約0.089 msとすると、3問は $0.089\cdot 16=1.424$ ms と見積もれる。次に3問の実測値を約1.2 msとすると、4問の目安は $1.2\cdot 14=16.8$ ms になる。**この例なら、50 msの予算で4問先まで試せる。** 1問版は専用の評価処理を使うので、時間の見積もりには2問以上の実測値を使おう。
+
+実際に使うときは `predict`、重み、質問列、選択メソッドを本番に合わせる。計測用の7回のループは外し、選択は1回だけ行う。厳しい期限には[例14](#14-画面の応答期限を守り評価が間に合わなければ既定質問を使う)のように `Options` を渡す。期限ありでは浅い深さから順に調べるため、期限なしで測った時間には余裕を持たせる。`best` が空の場合の代替手も決めておく。

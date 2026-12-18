@@ -1,12 +1,15 @@
 #pragma once
 #include <bits/stdc++.h>
 
-// 能動的クエリ選択。重み付き仮説と観測モデルから、次の質問を評価する。
+// 能動的クエリ選択。重み付き仮説と観測モデルから、次の質問と最終行動を選ぶ。
 // モデルは整数の確定回答、二値の回答1の確率、または正規化済みの確率列を返す。
 // 仮説本体・合法手・実際の入出力は呼び出し側が所有する。情報量の単位はビット。
 // N: 仮説数、Q: 質問数、K: 回答数、G: ラベル数、A: 提出行動数。計算量は予測1回を定数としたもの。
+// 計算は double。値・損失・費用・累積対数尤度は、差・積・二乗・総和も有限になる尺度で渡す。
+// 極小の経路確率は0に丸まり、ほぼ同点の順位や桁の大きく違う対数尤度の累積は丸めに左右される。
+// 先読みは D=min(turns,Q) 問を使う。仮説を条件に回答は独立、残りの質問は常に合法とする。
 // 各選択は現在のモデル・重みを読むだけ。同点は元の候補順で解決する。モデルは const 呼び出し可能とする。
-// 時間制限は協調的。時計は候補の前後と長いループの途中で確認し、完了した候補だけを返す。
+// 時間制限は協調的。候補の前後や長い走査の途中で確認する。外部関数や標準のソート中には止まらない。
 // 最短例: ActiveQuerySelector s(n, 3, predict); auto r = s.select(ids); s.observe(ids[r.index_or(0)], y);
 // ここで ids は非空の合法な質問列、y は実際にその質問を送って得た回答。
 namespace active_query {
@@ -49,6 +52,17 @@ public:
         }
     };
 
+    // index は actions 内の位置。期待損失に過去の質問費用は含めない。
+    struct Decision {
+        Size index;
+        double expected_loss;
+
+        // 最終行動の位置と期待損失を出力する O(1)
+        friend std::ostream& operator<<(std::ostream& os, const Decision& d) {
+            return os << "{index=" << d.index << ", expected_loss=" << d.expected_loss << '}';
+        }
+    };
+
     // 期限内に完了した評価がなければ best は空。空候補は時間切れにしない。
     struct Result {
         std::optional<Choice> best;
@@ -76,18 +90,22 @@ public:
         }
     };
 
-    struct ScreenedResult : Result {
+    template<class Base>
+    struct Screened : Base {
         Size screened = 0;  // 初回の粗評価が完了した候補数。evaluated は全仮説での精査完了数。
 
         // 返却した候補の値が標本だけから得た推定かを返す O(1)
         bool approximate() const { return this->best.has_value() && this->evaluated == 0; }
 
         // 選択結果に粗評価件数と、利得が推定値かどうかを添えて出力する O(1)
-        friend std::ostream& operator<<(std::ostream& os, const ScreenedResult& r) {
-            return os << static_cast<const Result&>(r) << ", screened=" << r.screened
+        friend std::ostream& operator<<(std::ostream& os, const Screened& r) {
+            return os << static_cast<const Base&>(r) << ", screened=" << r.screened
                       << ", approximate=" << (r.approximate() ? "true" : "false");
         }
     };
+
+    using ScreenedResult = Screened<Result>;
+    using ScreenedPlanResult = Screened<PlanResult>;
 
 private:
     static constexpr Options no_limit{};
@@ -100,9 +118,11 @@ private:
         ++r.evaluated;
     }
 
-    struct Expired {};
+    static constexpr PlanResult expired_plan{Result{std::nullopt, 0, true}, 0};
+
     struct Budget {
         Clock::time_point end;
+        mutable bool stopped = false;
 
         Budget(const Options& opt) : end(opt.deadline) {
             constexpr auto unlimited = std::numeric_limits<std::int64_t>::max();
@@ -116,22 +136,36 @@ private:
                 end = std::min(end, now + std::chrono::microseconds(limit));
         }
 
-        void check() const {
-            if (end != Clock::time_point::max() && Clock::now() >= end) throw Expired{};
+        // 期限を過ぎたら後続の走査を止め、候補の採用前に必ず確認する。
+        bool expired() const {
+            if (end == Clock::time_point::max()) return false;
+            stopped = stopped || Clock::now() >= end;
+            return stopped;
         }
 
         // 小さな行は呼び出し元の仮説走査で確認し、大きな行の内部でも中断する。
         template<Size Stride = 32, class F>
         void loop(Size n, F&& f) const {
+            if (stopped) return;
             if (n <= Stride || end == Clock::time_point::max()) {
                 for (Size i = 0; i < n; ++i) f(i);
             } else {
                 for (Size first = 0; first < n; first += Stride) {
-                    check();
+                    if (expired()) return;
                     const Size last = std::min(first + Stride, n);
                     for (Size i = first; i < last; ++i) f(i);
                 }
             }
+        }
+
+        // 先頭 limit 件だけを残す場合は、候補を分割するだけで整列を省く。
+        template<class Rows, class Before>
+        void order(Rows& rows, Before before, Size limit = 0) const {
+            if (expired()) return;
+            if (limit) {
+                std::nth_element(rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>(limit), rows.end(), before);
+                rows.resize(limit);
+            } else std::sort(rows.begin(), rows.end(), before);
         }
 
         // 回答別の集計を初期値に戻す。大きな配列では途中でも期限を確認する。
@@ -146,9 +180,9 @@ private:
     std::vector<double> weights_, logs_, pending_;
     bool hidden_ = false;  // 対数上は可能でも、表示重みが0に丸められた仮説があるか
     std::vector<Size> active_;  // 全員が正なら空。選択では表示重みが0の仮説を省く。
-    // 大小の対数尤度が混在する場合のみ、累積値の上位と加算誤差を別に保持する。
-    using LogPair = std::pair<long double, long double>;
-    std::vector<LogPair> wide_logs_;
+
+    // 期待値の和と、加算で失った下位の桁。
+    using Sum = std::pair<double, double>;
 
     template<class Queries>
     using QueryAt = std::remove_reference_t<decltype(std::declval<const Queries&>()[std::declval<Size&>()])>;
@@ -158,10 +192,16 @@ private:
 
     Size hypothesis(Size i) const { return active_.empty() ? i : active_[i]; }
 
-    static LogPair split_sum(long double a, long double b) {
-        const long double sum = a + b;
-        const long double part = sum - a;
+    static Sum split_sum(double a, double b) {
+        const double sum = a + b;
+        const double part = sum - a;
         return {sum, (a - (sum - part)) + (b - part)};
+    }
+
+    // 加算で消えた下位の桁を保持する。比較には上位・下位の順で使える。
+    static void add(Sum& sum, double x) {
+        const auto [high, error] = split_sum(sum.first, x);
+        sum = split_sum(high, sum.second + error);
     }
 
     static double entropy_term(double p) {
@@ -201,6 +241,11 @@ private:
             b.loop(active_.size(), [&](Size i) { f(i, active_[i], weights_[active_[i]]); });
     }
 
+    double binary_probability(double p) const {
+        assert(k_ == 2 && p >= 0 && p <= 1);
+        return p;
+    }
+
     // 予測の型をコンパイル時に区別する。確定回答なら該当する箱だけを訪問する。
     template<class P, class F>
     void outcomes(const P& pred, const Budget& b, F&& f) const {
@@ -209,8 +254,7 @@ private:
             assert(y < k_);
             f(y, 1.0);
         } else if constexpr (std::floating_point<P>) {
-            const double p = static_cast<double>(pred);
-            assert(k_ == 2 && p >= 0 && p <= 1);
+            const double p = binary_probability(static_cast<double>(pred));
             f(0, 1 - p);
             f(1, p);
         } else {
@@ -218,10 +262,8 @@ private:
 #ifndef NDEBUG
             double sum = 0;
 #endif
-            const Size answers = [&] {
-                if constexpr (requires { std::ranges::size(pred); }) return static_cast<Size>(std::ranges::size(pred));
-                else return k_;
-            }();
+            Size answers = k_;
+            if constexpr (requires { std::ranges::size(pred); }) answers = static_cast<Size>(std::ranges::size(pred));
             assert(answers == k_);
             b.loop(answers, [&](Size y) {
                 const double p = static_cast<double>(pred[y]);
@@ -231,50 +273,49 @@ private:
 #endif
                 f(y, p);
             });
-            assert(std::abs(sum - 1) <= 1e-6);
+            assert(b.stopped || std::abs(sum - 1) <= 1e-6);
         }
     }
 
     // 二値確率は固定長、他の予測は必要な回答数だけ集計領域を確保する。
-    template<class P, class T = double>
+    template<class P>
     static auto answer_bins(Size n) {
-        if constexpr (std::floating_point<P>) return std::array<T, 2>{};
-        else return std::vector<T>(n);
+        if constexpr (std::floating_point<P>) return std::array<double, 2>{};
+        else return std::vector<double>(n);
     }
 
-    static constexpr auto zero = [](const auto&) { return 0.0; };
+    static constexpr auto zero = [](const auto&...) { return 0.0; };
 
     template<class Queries, class Prepare, class Cost = decltype(zero)>
     Result run(const Queries& queries, const Budget& b, Prepare prepare, Cost& cost = zero) const {
         Result result;
         const Size n = std::ranges::size(queries);
         if (n == 0) return result;
-        try {
-            // 前計算から費用の取得までを計時し、完了した候補だけを元の位置で記録する。
-            b.check();
-            auto scan = [&](auto evaluate) {
-                // 利得と費用がともに既知の0なら、全候補の同点が確定する。
-                if constexpr (std::is_same_v<const decltype(evaluate), decltype(zero)> &&
-                              std::is_same_v<const Cost, decltype(zero)>) {
-                    b.check();
-                    result = {Choice{0, 0, 0}, n, false};
-                    return;
-                }
-                for (Size i = 0; i < n; ++i) {
-                    b.check();
-                    const auto& q = queries[i];
-                    const double gain = evaluate(q);
-                    const double fee = static_cast<double>(cost(q));
-                    assert(std::isfinite(fee));
-                    b.check();
-                    record(result, i, gain, fee);
-                }
-            };
+        // 前計算から費用の取得までを計時し、完了した候補だけを元の位置で記録する。
+        auto scan = [&](auto evaluate) {
+            // 利得と費用がともに既知の0なら、全候補の同点が確定する。
+            if constexpr (std::is_same_v<const decltype(evaluate), decltype(zero)> &&
+                          std::is_same_v<const Cost, decltype(zero)>) {
+                if (b.expired()) return;
+                result = {Choice{0, 0, 0}, n, false};
+                return;
+            }
+            for (Size i = 0; i != n; ++i) {
+                if (b.expired()) return;
+                const auto& q = queries[i];
+                const double gain = evaluate(q);
+                if (b.stopped) return;
+                const double fee = static_cast<double>(cost(q));
+                assert(std::isfinite(fee));
+                if (b.expired()) return;
+                record(result, i, gain, fee);
+            }
+        };
+        if (!b.expired()) {
             if (count() == 1 || k_ == 1) scan(zero);
             else prepare(b, scan);
-        } catch (Expired&) {
-            result.timed_out = true;
         }
+        result.timed_out = b.stopped;
         return result;
     }
 
@@ -287,11 +328,11 @@ private:
         // 確定回答の加算先を4組に分け、同じ回答が続くときの依存を短くする。
         constexpr Size lanes = std::integral<P> ? 4 : 1;
         assert(k_ <= mass.max_size() / lanes);
-        mass.resize(k_ * lanes);
         // 回答の混合分布と、各仮説を知っても残る測定ノイズを同じ走査で集計する。
-        b.fill_zero(mass);
+        if (mass.empty()) mass.resize(k_ * lanes);
+        else b.fill_zero(mass);
         double noise = 0;
-        auto add = [&](Size i, Size h, double w) {
+        auto contribute = [&](Size i, Size h, double w) {
             double local = 0;
             outcomes(model_(h, q), b, [&](Size y, double p) {
                 mass[y * lanes + (i % lanes)] += w * p;
@@ -300,8 +341,8 @@ private:
             });
             if constexpr (!std::integral<P>) noise += w * local;
         };
-        if (sample.empty()) each(b, add);
-        else b.loop(sample.size(), [&](Size i) { add(i, sample[i].first, sample[i].second); });
+        if (sample.empty()) each(b, contribute);
+        else b.loop(sample.size(), [&](Size i) { contribute(i, sample[i].first, sample[i].second); });
         double mixture = 0;
         b.loop(k_, [&](Size y) {
             double total = 0;
@@ -336,7 +377,7 @@ private:
                 while (j < slots && (next < cumulative || h == last)) {
                     points.emplace_back(h, step);
                     if (++j < slots) next = draw();
-                    if ((j & 255) == 0) b.check();
+                    if ((j & 255) == 0 && b.expired()) return;
                 }
             }
         });
@@ -350,26 +391,33 @@ private:
     }
 
     template<class Label>
-    std::pair<std::vector<Size>, Size> label_groups(Label& label, const Budget& b) const {
-        // 正の重みを持つ仮説の整数ラベルを、値の昇順の連番に写す。
-        using Id = std::remove_cvref_t<std::invoke_result_t<Label&, Size&>>;
+    using LabelId = std::remove_cvref_t<std::invoke_result_t<Label&, Size&>>;
+
+    // 正の重みを持つ仮説の整数ラベルを、値の昇順の連番に写す。
+    template<class Label>
+    std::pair<std::vector<Size>, Size> label_groups(Label& label, const Budget& b,
+                                                   std::vector<LabelId<Label>>* names = nullptr) const {
+        using Id = LabelId<Label>;
         static_assert(std::integral<Id>);
         std::vector<std::pair<Id, Size>> order(count());
+        Id lo = std::numeric_limits<Id>::max(), hi = std::numeric_limits<Id>::lowest();
         bool sorted = true;
         each(b, [&](Size i, Size h, double) {
-            order[i] = {label(h), i};
-            if (sorted && i && order[i].first < order[i - 1].first) sorted = false;
+            const Id id = label(h);
+            order[i] = {id, i};
+            if (id < hi) sorted = false;
+            lo = std::min(lo, id);
+            hi = std::max(hi, id);
         });
-        if (sorted && order.front().first == order.back().first) return {{}, 1};
+        if (b.stopped) return {{}, 0};
+        if (lo == hi) {
+            if (names) names->push_back(lo);
+            return {{}, 1};
+        }
         std::vector<Size> group(count());
         Size g = 0;
         if (!sorted) {
             // ラベル幅が有効仮説数以内なら出現表の累積和で連番を作る。
-            Id lo = order.front().first, hi = lo;
-            b.loop(count(), [&](Size i) {
-                lo = std::min(lo, order[i].first);
-                hi = std::max(hi, order[i].first);
-            });
             using U = std::make_unsigned_t<decltype(+lo)>;
             auto offset = [lo](Id x) { return static_cast<U>(x) - static_cast<U>(lo); };
             const U width = offset(hi);
@@ -380,43 +428,45 @@ private:
                     rank[group[i]] = 1;
                 });
                 b.loop(rank.size(), [&](Size i) { g += rank[i]; rank[i] = g; });
-                b.loop(count(), [&](Size i) { group[i] = rank[group[i]] - 1; });
+                if (names) names->resize(g);
+                b.loop(count(), [&](Size i) {
+                    group[i] = rank[group[i]] - 1;
+                    if (names) (*names)[group[i]] = order[i].first;
+                });
                 return {std::move(group), g};
             }
-            Size comparisons = 0;
-            std::sort(order.begin(), order.end(), [&](const auto& a, const auto& c) {
-                if ((++comparisons & 255) == 0) b.check();
-                return a.first < c.first;
-            });
+            b.order(order, [](const auto& a, const auto& c) { return a.first < c.first; });
         }
         b.loop(count(), [&](Size j) {
-            if (j == 0 || order[j].first != order[j - 1].first) ++g;
+            if (j == 0 || order[j].first != order[j - 1].first) {
+                ++g;
+                if (names) names->push_back(order[j].first);
+            }
             group[order[j].second] = g - 1;
         });
         return {std::move(group), g};
+    }
+
+    Size most_likely(const Budget& b) const {
+        Size best = hypothesis(0);
+        each(b, [&](Size, Size h, double w) { if (w > weights_[best]) best = h; });
+        return best;
     }
 
     template<bool Accuracy, class Queries, class Label>
     Result labels(const Queries& queries, Label& label, const Options& opt) const {
         return run(queries, opt, [&](const Budget& b, auto scan) {
             auto [group, g] = label_groups(label, b);
+            if (b.stopped) return;
             if (g == 1) { scan(zero); return; }
             if (g == count()) {
                 if constexpr (!Accuracy) scan_information(b, scan);
                 else {
                     // 1ラベル1仮説なら回答ごとの最大値を直接集計できる。
-                    std::vector<double> highest(k_);
-                    Size leader = 0, leader_group = g;
-                    double peak = 0;
-                    each(b, [&](Size i, Size h, double w) {
-                        if (w > peak || (w == peak && group[i] < leader_group)) {
-                            peak = w;
-                            leader = h;
-                            leader_group = group[i];
-                        }
-                    });
+                    auto highest = answer_bins<Prediction<QueryAt<Queries>>>(k_);
+                    const Size leader = most_likely(b);
+                    const double peak = weights_[leader];
                     scan([&](const auto& q) {
-                        b.fill_zero(highest);
                         each(b, [&](Size, Size h, double w) {
                             if (h == leader) return;
                             outcomes(model_(h, q), b, [&](Size y, double p) {
@@ -428,17 +478,21 @@ private:
                             highest[y] = std::max(0.0, highest[y] - peak * p);
                         });
                         double gain = 0;
-                        b.loop(k_, [&](Size y) { gain += highest[y]; });
+                        // 集計値を取り出すと同時に、次の質問用に0に戻す。
+                        b.loop(highest.size(), [&](Size y) { gain += std::exchange(highest[y], 0.0); });
                         return gain;
                     });
                 }
                 return;
             }
-            assert(g < std::vector<double>().max_size() / k_);
-            std::vector<double> prior(g), joint((g + 1) * k_);
-            // 末尾の1行を回答別の集計に使い、同時確率表と一緒に初期化する。
-            double* marginal = joint.data() + g * k_;
-            each(b, [&](Size i, Size, double w) { prior[group[i]] += w; });
+            assert(g <= std::vector<double>().max_size() / k_);
+            // 回答別の集計は同時確率表と分け、利得を読み出すときに初期化する。
+            std::vector<double> prior(g), joint(g * k_), marginal(k_);
+            // 同じラベルを持つ仮説の重みをまとめ、各質問で使う行の先頭位置も覚える。
+            each(b, [&](Size i, Size, double w) {
+                prior[group[i]] += w;
+                group[i] *= k_;
+            });
             double baseline = 0;
             Size leader = 0;
             b.loop(g, [&](Size z) {
@@ -450,9 +504,9 @@ private:
 
             // 同じラベルでも予測が異なるので、まず同時確率表にまとめる。
             scan([&](const auto& q) {
-                b.loop(joint.size(), [&](Size j) { joint[j] = 0; });
+                b.fill_zero(joint);
                 each(b, [&](Size i, Size h, double w) {
-                    double* row = joint.data() + group[i] * k_;
+                    double* row = joint.data() + group[i];
                     outcomes(model_(h, q), b, [&](Size y, double p) { row[y] += w * p; });
                 });
                 // 正答率は回答別の最多質量、相互情報量は H(Z)+H(Y)-H(Z,Y)。
@@ -470,10 +524,413 @@ private:
                 b.loop(k_, [&](Size y) {
                     if constexpr (Accuracy) gain += marginal[y] - joint[leader * k_ + y];
                     else gain += entropy_term(marginal[y]);
+                    marginal[y] = 0;
                 });
                 return gain;
             });
         });
+    }
+
+    // 1問の情報利得で候補を絞る。途中で期限に達しても標本上の最良候補は残す。
+    template<class Queries, class Rng>
+    auto shortlist(const Queries& queries, Size samples, Size finalists, Rng& rng,
+                   const Budget& b, ScreenedResult& result, bool planning = false) const {
+        const Size n = std::ranges::size(queries);
+        using Key = std::pair<double, Size>;
+        std::vector<Key> top;
+        if (b.expired()) return top;
+        // 予測回数を増やさず、候補が多いときだけ有望な約1/4に標本を追加配分する。
+        const bool two_stages = samples >= 4 && samples <= (count() - 1) / 2 && n / 4 > finalists;
+        const Size keep = two_stages ? n / 4 : finalists;
+        std::vector<Point> points;
+        if (samples < count()) points = sample(two_stages ? samples / 2 : samples, rng, b);
+        std::vector<double> mass;
+        auto estimate = [&](Size i) {
+            if (!points.empty() && points.front().first == points.back().first) return 0.0;
+            return information(queries[i], b, mass, points);
+        };
+
+        // 初回に完了した候補は即座に返却可能にし、次段に残す候補だけヒープで保持する。
+        top.reserve(keep);
+        for (Size i = 0; i < n; ++i) {
+            if (b.expired()) return top;
+            const double gain = estimate(i);
+            if (b.expired()) return top;
+            if (!result.best || gain > result.best->gain) result.best = Choice{i, gain, gain};
+            ++result.screened;
+            const Key key{-gain, i};
+            if (top.size() == keep) {
+                if (key >= top.front()) continue;
+                std::pop_heap(top.begin(), top.end());
+                top.pop_back();
+            }
+            top.push_back(key);
+            std::push_heap(top.begin(), top.end());
+        }
+
+        // 再評価は新しい共通標本を使い、精度が違う段階同士の利得を比較しない。
+        if (two_stages) {
+            points = sample(2 * samples, rng, b);
+            for (auto& key : top) {
+                if (b.expired()) return top;
+                key.first = -estimate(key.second);
+            }
+            if (b.expired()) return top;
+            b.order(top, std::less<>(), finalists);
+            if (b.expired()) return top;
+            const auto& [score, index] = *std::min_element(top.begin(), top.end());
+            if (b.expired()) return top;
+            result.best = Choice{index, -score, -score};
+        }
+        // 精査は有望な順、先読みは同点を元の位置で解決できるよう添字順に並べる。
+        b.order(top, [planning](const Key& a, const Key& c) { return planning ? a.second < c.second : a < c; });
+        return top;
+    }
+
+    // 基準行動より有利な仮説がある行動だけを各行の先頭に詰め、元の行幅を保つ。
+    Size useful_columns(std::vector<double>& delta, Size width, Size best, const Budget& b) const {
+        const Size m = count();
+        auto useful = [&](Size j) {
+            if (j == best) return false;
+            for (Size i = 0; i < m; ++i) {
+                if ((i & 255) == 0 && b.expired()) return false;
+                if (delta[i * width + j] > 0) return true;
+            }
+            return false;
+        };
+        // 先頭側の空きを後ろから埋め、移動する列数を抑える。
+        Size end = width;
+        for (Size j = 0; j < end && !b.stopped; ++j) {
+            if (useful(j)) continue;
+            do { --end; } while (j < end && !b.stopped && !useful(end));
+            if (j < end) b.loop(m, [&](Size i) { delta[i * width + j] = delta[i * width + end]; });
+        }
+        return end;
+    }
+
+    // 各行動の期待損失を補償付きで加算する。先読み時だけ各行を保存する。
+    template<class Actions, class Loss, class Save>
+    Decision best_action(const Actions& actions, Loss& loss, const Budget& b, Save save) const {
+        const Size a = std::ranges::size(actions);
+        assert(a > 0);
+        std::vector<Sum> risk(a);
+        double total = 0;
+        each(b, [&](Size i, Size h, double w) {
+            total += w;
+            b.loop(a, [&](Size j) {
+                const double x = static_cast<double>(loss(actions[j], h));
+                assert(std::isfinite(x));
+                save(i, j, x);
+                add(risk[j], w * x);
+            });
+        });
+        Size best = 0;
+        b.loop(a, [&](Size j) { if (risk[j] < risk[best]) best = j; });
+        return {best, b.stopped ? 0 : risk[best].first / total};
+    }
+
+    struct Target {
+        std::vector<double> values;
+        Size pivot = 0;
+        bool varies = false;
+        double origin = 0, offset = 0;
+
+        double centered(Size i) const { return (values[i] - origin) - offset; }
+    };
+
+    // 最大重みの仮説を原点とし、大きな共通項を除いて平均を求める。
+    template<class Value>
+    Target target_values(Value& value, const Budget& b) const {
+        Target x{std::vector<double>(count())};
+        double peak = 0;
+        each(b, [&](Size i, Size h, double w) {
+            const double v = x.values[i] = static_cast<double>(value(h));
+            assert(std::isfinite(v));
+            if (v != x.values.front()) x.varies = true;
+            if (w > peak) { peak = w; x.pivot = i; }
+        });
+        if (!x.varies || b.stopped) return x;
+        x.origin = x.values[x.pivot];
+        double total = 0;
+        each(b, [&](Size i, Size, double w) {
+            x.offset += w * (x.values[i] - x.origin);
+            total += w;
+        });
+        if (!b.stopped) x.offset /= total;
+        return x;
+    }
+
+    // 予測は質問と有効仮説の組ごとに1回。正答率の探索だけラベル順に格納する。
+    template<class T, class Queries, class Store>
+    auto predictions(const Queries& queries, const Budget& b, Size columns,
+                     std::span<const Size> slot, Store store) const {
+        const Size m = count();
+        assert(columns <= std::vector<T>().max_size() / m);
+        std::vector<std::vector<T>> table;
+        const Size n = std::ranges::size(queries);
+        for (Size q = 0; q != n; ++q) {
+            if (b.expired()) break;
+            auto& row = table.emplace_back(m * columns);
+            const auto& query = queries[q];
+            each(b, [&](Size i, Size h, double) {
+                outcomes(model_(h, query), b, [&](Size y, double prob) {
+                    store(q, row, slot.empty() ? i : slot[i], y, prob);
+                });
+            });
+        }
+        return table;
+    }
+
+    // 期限があれば反復深化する。次の深さの候補が1件完了するまでは浅い解を保持する。
+    template<class Evaluate>
+    static void search_depths(const Budget& b, Size n, Size turns, PlanResult& result, Evaluate evaluate) {
+        for (Size depth = b.end == Clock::time_point::max() ? turns : 1; depth <= turns; ++depth) {
+            const Size first = result.index_or(0);
+            for (Size i = 0; i < n; ++i) {
+                const Size q = i == 0 ? first : (i == first ? 0 : i);
+                const auto [gain, fee] = evaluate(q, depth);
+                if (b.expired()) { result.timed_out = true; return; }
+                if (result.turns != depth) result = {Result{}, depth};
+                record(result, q, gain, fee);
+                // 全問を使えば観測集合と総費用は共通なので、元の先頭を返せる。
+                if (depth == n) {
+                    result.best->index = 0;
+                    result.evaluated = n;
+                    return;
+                }
+            }
+        }
+    }
+
+    struct Payoff {
+        double gain = 0, fee = 0;
+        double score() const { return gain - fee; }
+    };
+
+    template<bool Information = false, class Queries, class One, class Prepare, class Cost = decltype(zero)>
+    PlanResult plan(const Queries& queries, Size turns, const Options& opt, One one, Prepare prepare,
+                    Cost& cost = zero, bool trivial = false) const {
+        assert(turns > 0);
+        const Size n = std::ranges::size(queries);
+        turns = std::min(turns, n);
+        if (turns <= 1) {
+            const auto r = one();
+            return {r, r.best ? turns : 0};
+        }
+        Budget b(opt);
+        PlanResult result;
+        if (b.expired()) return expired_plan;
+
+        // 仮説が途中で確定した後に必要なのは、未使用のうち最も安い質問だけ。
+        // すでに使った質問を除いても、安い順に turns 件あれば必ず足りる。
+        std::vector<char> used(n);
+        std::vector<double> fees;
+        std::vector<Size> cheap;
+        constexpr bool paid = !std::is_same_v<const Cost, decltype(zero)>;
+        if constexpr (paid) {
+            fees.resize(n);
+            cheap.resize(n);
+            b.loop(n, [&](Size q) {
+                const auto& query = queries[q];
+                fees[q] = static_cast<double>(cost(query));
+                assert(std::isfinite(fees[q]));
+                cheap[q] = q;
+            });
+            auto less = [&](Size i, Size j) {
+                return fees[i] != fees[j] ? fees[i] < fees[j] : i < j;
+            };
+            if (turns < n) b.order(cheap, less, turns);
+            b.order(cheap, less);
+            if (b.expired()) return expired_plan;
+        }
+        auto cheapest = [&](Size left) {
+            double fee = 0;
+            for (Size j : cheap) {
+                if (used[j]) continue;
+                fee += fees[j];
+                if (--left == 0) break;
+            }
+            return fee;
+        };
+        auto fixed_plan = [&]() -> PlanResult {
+            const Size first = cheap.empty() ? 0 : std::ranges::min(cheap);
+            const double fee = cheapest(turns);
+            if (b.expired()) return expired_plan;
+            return {Result{Choice{first, 0, -fee}, n, false}, turns};
+        };
+        if (k_ == 1 || count() == 1 || trivial) return fixed_plan();
+
+        // 目的関数に必要な値と予測を先に保存し、探索中は利用者の関数を呼び出さない。
+        constexpr bool fixed = std::integral<Prediction<QueryAt<Queries>>>;
+        using Entry = std::conditional_t<fixed, Size, double>;
+        const Size m = count();
+        std::vector<double> prior(m);
+        each(b, [&](Size i, Size, double w) { prior[i] = w; });
+        // 仮説全体または仮説に一対一で対応するラベルなら、同じ情報量の式を使う。
+        bool unique = true;
+        auto leaf = prepare(b, prior, trivial, unique);
+        if (b.expired()) return expired_plan;
+        if (trivial) return fixed_plan();
+        std::vector<char> informative(n);
+        Size zeros = 0;
+
+        // 仮説全体の情報利得なら、質問ごとに測定ノイズのエントロピーを前計算する。
+        // 微小な事前確率があると引き算で利得を失い得るので、葉で確率比を直接使う。
+        const bool cached = Information && !fixed && unique && std::ranges::min(prior) >= 0x1p-32;
+        std::vector<std::vector<double>> noise(cached ? n : 0);
+        const auto table = predictions<Entry>(queries, b, fixed ? 1 : k_, {},
+            [&](Size q, auto& row, Size i, Size y, double p) {
+                if constexpr (fixed) {
+                    row[i] = y;
+                    informative[q] |= y != row[0];
+                } else {
+                    zeros += p == 0;
+                    row[y * m + i] = p;
+                    informative[q] |= p != row[y * m];
+                    if (cached) {
+                        if (noise[q].empty()) noise[q].resize(m);
+                        noise[q][i] += entropy_term(p);
+                    }
+                }
+            });
+        if (b.expired()) return expired_plan;
+        if (std::ranges::find(informative, 1) == informative.end()) return fixed_plan();
+
+        // 確定回答では添字、密な分布では確率、疎な分布では正の項の添字と確率を持つ。
+        auto search = [&]<class T>(std::vector<T> root) {
+            using Branch = std::span<const T>;
+            constexpr bool dense = std::floating_point<T>;
+            // 情報量は事前重みを枝に含める。二乗誤差と損失は偏差や損失差に織り込んである。
+            auto initial = [&](Size i) { return Information ? prior[i] : 1.0; };
+            b.loop(m, [&](Size i) {
+                if constexpr (fixed) root[i] = i;
+                else if constexpr (dense) root[i] = initial(i);
+                else root[i] = {i, initial(i)};
+            });
+            auto item = [&](Branch node, Size j) {
+                if constexpr (fixed) return std::pair{node[j], initial(node[j])};
+                else if constexpr (dense) return std::pair{j, node[j]};
+                else return node[j];
+            };
+
+            // 末端では at(j) から仮説番号と重みを読み、子の配列を作らずに集計できる。
+            auto finish = [&](Size size, auto at) {
+                if (!Information || !unique) return leaf(size, at);
+                double p = 0;
+                b.template loop<256>(size, [&](Size j) { p += at(j).second; });
+                if (fixed || cached || p == 0) return entropy_term(p);
+                // 微小な事前確率を含む場合だけ、確率比で情報利得を直接求める。
+                const double log_p = std::log2(p);
+                double gain = 0;
+                b.template loop<256>(size, [&](Size j) {
+                    const auto [i, prob] = at(j);
+                    if (prob > 0) gain += prob * (std::log2(prob / prior[i]) - log_p);
+                });
+                return gain;
+            };
+
+            // 内部節点では同じ深さの領域を再利用する。密な場合は全仮説を連続配置する。
+            std::vector<std::vector<std::vector<T>>> bins(dense ? 0 : turns);
+            auto work = dense ? std::make_unique_for_overwrite<double[]>((turns - 1) * m) : nullptr;
+            std::vector<double> answers(Information && fixed && unique ? k_ : 0);
+            auto evaluate = [&](auto&& self, Size q, Size left, Branch node,
+                                double mass, bool all) -> Payoff {
+                if (b.expired()) return {};
+                // 確定回答の情報量は末端で回答別の重みだけを集めればよい。
+                if constexpr (Information && fixed) {
+                    if (unique && left == 1 && informative[q]) {
+                        b.template loop<256>(node.size(), [&](Size j) {
+                            const Size i = node[j];
+                            answers[table[q][i]] += prior[i];
+                        });
+                        double gain = 0;
+                        b.loop(k_, [&](Size y) { gain += entropy_term(std::exchange(answers[y], 0.0)); });
+                        return {gain, 0};
+                    }
+                }
+                used[q] = 1;
+                Payoff value{0, paid ? mass * fees[q] : 0};
+                auto follow = [&](Branch child, double p) {
+                    if (left == 1 || child.size() == 1) {
+                        // 無情報の質問だけを通った場合は根の分布が残る。
+                        if (child.data() != root.data())
+                            value.gain += finish(child.size(), [&](Size i) { return item(child, i); });
+                        if (paid && left > 1) value.fee += p * cheapest(left - 1);
+                        return;
+                    }
+                    // 回答を得てから次の質問を決める。費用込みの値が負でも指定問数を使う。
+                    Payoff best{0, std::numeric_limits<double>::infinity()};
+                    for (Size j = 0; j < n; ++j) {
+                        if (used[j]) continue;
+                        const auto candidate = self(self, j, left - 1, child, p, all);
+                        if (candidate.score() > best.score()) best = candidate;
+                        if (all || b.stopped) break;
+                    }
+                    value.gain += best.gain;
+                    value.fee += best.fee;
+                };
+
+                // 全仮説で予測が同じなら重みは変わらない。無意味な分岐と丸め誤差を避ける。
+                if (!informative[q]) {
+                    follow(node, mass);
+                } else if constexpr (!dense) {
+                    // 回答別に分配し、確率が0になった仮説は以後の探索から除く。
+                    auto& groups = bins[left - 1];
+                    groups.resize(k_);
+                    const auto& row = table[q];
+                    b.loop(node.size(), [&](Size j) {
+                        const auto [i, w] = item(node, j);
+                        if constexpr (fixed) groups[row[i]].push_back(i);
+                        else {
+                            if (cached) value.gain -= w * noise[q][i];
+                            b.loop(k_, [&](Size y) {
+                                const double prob = w * row[y * m + i];
+                                if (prob > 0) groups[y].emplace_back(i, prob);
+                            });
+                        }
+                    });
+                    b.loop(k_, [&](Size y) {
+                        auto& child = groups[y];
+                        if (child.empty()) return;
+                        double p = 0;
+                        // この枝の確率を別に求めるのは、以降の質問費用に掛けるときだけ。
+                        if (paid && left > 1) b.loop(child.size(), [&](Size j) {
+                            const auto [i, prob] = item(child, j);
+                            p += prior[i] * prob;
+                        });
+                        follow(child, p);
+                        child.clear();
+                    });
+                } else {
+                    // 回答ごとに連続する1行を読む。最後の1問は積を作業領域に書かず直接集計する。
+                    double* next = left > 1 ? work.get() + (left - 2) * m : nullptr;
+                    if (cached) b.template loop<256>(m, [&](Size i) { value.gain -= node[i] * noise[q][i]; });
+                    b.loop(k_, [&](Size y) {
+                        const double* row = table[q].data() + y * m;
+                        if (!next) {
+                            value.gain += finish(m, [&](Size i) { return std::pair{i, node[i] * row[i]}; });
+                            return;
+                        }
+                        double p = 0;
+                        b.template loop<256>(m, [&](Size i) {
+                            next[i] = node[i] * row[i];
+                            p += Information ? next[i] : prior[i] * next[i];
+                        });
+                        if (p > 0) follow({next, m}, p);
+                    });
+                }
+                used[q] = 0;
+                return value;
+            };
+            search_depths(b, n, turns, result, [&](Size q, Size depth) {
+                return evaluate(evaluate, q, depth, root, 1, depth == n);
+            });
+        };
+        // 添字と確率の組は確率単体の約2倍。半分以上が0なら、残る仮説だけをたどる。
+        if constexpr (fixed) search(std::vector<Size>(m));
+        else if (zeros >= (n * k_ * m + 1) / 2) search(std::vector<std::pair<Size, double>>(m));
+        else search(std::vector<double>(m));
+        return result;
     }
 
 public:
@@ -509,13 +966,13 @@ public:
             logs_[i++] = w;
             peak = std::max(peak, w);
         }
-        wide_logs_.clear();
         assert(peak > 0);
         weights_.resize(n);
         // 一様事前分布は対数を個別に計算せず初期化できる。
         if (std::ranges::all_of(logs_, [peak](double w) { return w == peak; })) {
             std::fill(weights_.begin(), weights_.end(), 1.0 / static_cast<double>(n));
             std::fill(logs_.begin(), logs_.end(), 0.0);
+            hidden_ = false;
             active_.clear();
             return;
         }
@@ -530,6 +987,56 @@ public:
             sum += weights_[h];
         }
         normalize(sum);
+    }
+
+    // 現在の重みで期待損失が最小の行動を選ぶ。actions は非空、同点は先頭優先 O(NA)
+    template<class Actions, class Loss>
+    Decision decide(const Actions& actions, Loss&& loss) const {
+        return best_action(actions, loss, Budget(no_limit), [](Size, Size, double) {});
+    }
+
+    // 現在の重みが最大の仮説の添字を返す。同点は先頭優先 O(N)
+    Size most_likely_hypothesis() const { return most_likely(Budget(no_limit)); }
+
+    // 同じ整数ラベルの確率を合算し、最多のラベル値を返す。同点は小さい値を優先 O(N log N)
+    template<class Label>
+    LabelId<Label> most_likely_label(Label&& label) const {
+        const Budget b(no_limit);
+        std::vector<LabelId<Label>> names;
+        const auto [slot, g] = label_groups(label, b, &names);
+        if (g == 1) return names[0];
+        std::vector<double> mass(g);
+        each(b, [&](Size i, Size, double w) { mass[slot[i]] += w; });
+        // 同点なら小さいラベルを優先する。
+        Size best = 0;
+        for (Size j = 1; j < g; ++j)
+            if (mass[j] > mass[best]) best = j;
+        return names[best];
+    }
+
+    // 二乗誤差を最小にする実数の推定値（重み付き平均）を返す O(N)
+    template<class Value>
+    double mean(Value&& value) const {
+        Sum sum{};
+        double total = 0;
+        each(Budget(no_limit), [&](Size, Size h, double w) {
+            const double x = static_cast<double>(value(h));
+            assert(std::isfinite(x));
+            add(sum, w * x);
+            total += w;
+        });
+        return sum.first / total;
+    }
+
+    // 質問に対して回答 y を得る確率を添字 y に格納して返す。確定 O(N+K)、確率列 O(NK)
+    template<class Query>
+    std::vector<double> answer_probabilities(const Query& query) const {
+        const Budget b(no_limit);
+        std::vector<double> mass(k_);
+        each(b, [&](Size, Size h, double w) {
+            outcomes(model_(h, query), b, [&](Size y, double p) { mass[y] += w * p; });
+        });
+        return mass;
     }
 
     // 仮説全体の期待情報利得を最大化する。確定 O(Q(N+K))、確率列 O(QNK)
@@ -552,65 +1059,16 @@ public:
 
         Budget b(opt);
         ScreenedResult result;
-        try {
-            // 予測回数を増やさず、候補が多いときだけ有望な約1/4に標本を追加配分する。
-            b.check();
-            const bool two_stages = samples >= 4 && samples <= (count() - 1) / 2 && n / 4 > finalists;
-            const Size keep = two_stages ? n / 4 : finalists;
-            auto points = sample(two_stages ? samples / 2 : samples, rng, b);
-            std::vector<double> mass;
-            auto estimate = [&](Size i) {
-                if (points.front().first == points.back().first) return 0.0;
-                return information(queries[i], b, mass, points);
-            };
-
-            // 初回に完了した候補は即座に返却可能にし、次段に残す候補だけヒープで保持する。
-            using Key = std::pair<double, Size>;
-            std::vector<Key> top;
-            top.reserve(keep);
-            for (Size i = 0; i < n; ++i) {
-                b.check();
-                const double gain = estimate(i);
-                b.check();
-                if (!result.best || gain > result.best->gain) result.best = Choice{i, gain, gain};
-                ++result.screened;
-                const Key key{-gain, i};
-                if (top.size() == keep) {
-                    if (key >= top.front()) continue;
-                    std::pop_heap(top.begin(), top.end());
-                    top.pop_back();
-                }
-                top.push_back(key);
-                std::push_heap(top.begin(), top.end());
-            }
-
-            // 再評価は新しい共通標本を使い、精度が違う段階同士の利得を比較しない。
-            if (two_stages) {
-                points = sample(2 * samples, rng, b);
-                for (auto& key : top) {
-                    b.check();
-                    key.first = -estimate(key.second);
-                }
-            }
-            Size comparisons = 0;
-            std::partial_sort(top.begin(), top.begin() + static_cast<std::ptrdiff_t>(finalists),
-                              top.end(), [&](const Key& a, const Key& c) {
-                if ((++comparisons & 255) == 0) b.check();
-                return a < c;
-            });
-            b.check();
-            top.resize(finalists);
-            result.best = Choice{top.front().second, -top.front().first, -top.front().first};
-            for (const auto& key : top) {
-                b.check();
-                const double gain = information(queries[key.second], b, mass);
-                b.check();
-                if (result.evaluated == 0) result.best.reset();
-                record(result, key.second, gain);
-            }
-        } catch (Expired&) {
-            result.timed_out = true;
+        const auto top = shortlist(queries, samples, finalists, rng, b, result);
+        std::vector<double> mass;
+        for (const auto& key : top) {
+            if (b.expired()) break;
+            const double gain = information(queries[key.second], b, mass);
+            if (b.expired()) break;
+            if (result.evaluated == 0) result.best.reset();
+            record(result, key.second, gain);
         }
+        result.timed_out = b.stopped;
         return result;
     }
 
@@ -641,199 +1099,152 @@ public:
         // 仮説を条件に各観測が独立し、残りの候補がどの回答後も合法である場合に使う。
         Budget b(opt);
         PlanResult result;
-        try {
-            b.check();
-            auto [slot, g] = label_groups(label, b);
-            b.check();
-            if (g == 1) return {Result{Choice{0, 0, 0}, n, false}, turns};
-            const Size m = count();
-            std::vector<double> label_mass(g), root(m);
-            // 同じラベルの仮説を連続配置し、その中では元の順序で加算する。
-            std::vector<Size> end(g);
-            each(b, [&](Size i, Size, double w) {
-                const Size z = slot[i];
-                ++end[z];
-                label_mass[z] += w;
-            });
-            Size pos = 0, leader = 0;
-            b.loop(g, [&](Size z) {
-                if (label_mass[z] > label_mass[leader]) leader = z;
-                const Size length = end[z];
-                end[z] = pos;
-                pos += length;
-            });
-            each(b, [&](Size i, Size, double w) {
-                // ラベル番号の配列を、並べ替え後の位置に書き換えて再利用する。
-                const Size z = slot[i];
-                slot[i] = end[z]++;
-                root[slot[i]] = w;
-            });
+        if (b.expired()) return expired_plan;
+        auto [slot, g] = label_groups(label, b);
+        if (b.expired()) return expired_plan;
+        if (g == 1) return {Result{Choice{0, 0, 0}, n, false}, turns};
+        const Size m = count();
+        std::vector<double> label_mass(g), root(m);
+        // 同じラベルの仮説を連続配置し、その中では元の順序で加算する。
+        std::vector<Size> end(g);
+        each(b, [&](Size i, Size, double w) {
+            const Size z = slot[i];
+            ++end[z];
+            label_mass[z] += w;
+        });
+        Size pos = 0, leader = 0;
+        b.loop(g, [&](Size z) {
+            if (label_mass[z] > label_mass[leader]) leader = z;
+            const Size length = end[z];
+            end[z] = pos;
+            pos += length;
+        });
+        each(b, [&](Size i, Size, double w) {
+            // ラベル番号の配列を、並べ替え後の位置に書き換えて再利用する。
+            const Size z = slot[i];
+            slot[i] = end[z]++;
+            root[slot[i]] = w;
+        });
 
-            // 各候補と有効仮説の組でモデルを1回呼び、探索用のラベル順に予測を格納する。
-            auto predictions = [&]<class T>(Size columns, auto store) {
-                if (columns > root.max_size() / m) throw std::length_error("prediction table");
-                std::vector<std::vector<T>> table;
-                for (Size q = 0; q < n; ++q) {
-                    b.check();
-                    auto& row = table.emplace_back(m * columns);
-                    const auto& query = queries[q];
-                    each(b, [&](Size i, Size h, double) {
-                        outcomes(model_(h, query), b, [&](Size y, double prob) {
-                            store(row, slot[i], y, prob);
-                        });
-                    });
-                }
-                return table;
-            };
+        std::vector<char> used(n);
+        Size depth = 1;
+        auto search = [&](auto evaluate, auto initial) {
+            search_depths(b, n, turns, result, [&](Size q, Size d) {
+                depth = d;
+                return std::pair{evaluate(evaluate, q, d, initial), 0.0};
+            });
+        };
 
-            std::vector<char> used(n);
-            Size depth = 1;
-            auto search = [&](auto evaluate, auto initial) {
-                // 期限があるときは浅い解を先に確保し、次の深さではその最良候補から評価する。
-                for (depth = b.end == Clock::time_point::max() ? turns : 1; depth <= turns; ++depth) {
-                    const Size first = result.index_or(0);
-                    for (Size i = 0; i < n; ++i) {
-                        const Size q = i == 0 ? first : (i == first ? 0 : i);
-                        const double gain = evaluate(evaluate, q, depth, initial);
-                        b.check();
-                        if (result.turns != depth) {
-                            result = {};
-                            result.turns = depth;
-                        }
-                        // 全問を使うときはどの順序でも同じ観測集合になる。
-                        if (depth == n) {
-                            result = {Result{Choice{0, gain, gain}, n, false}, depth};
-                            return;
-                        }
-                        record(result, q, gain);
-                    }
-                }
-            };
-
-            // 二値では連続した2行を走査する。多値の確定回答では可能な仮説を回答別に絞る。
-            if (std::integral<Prediction<QueryAt<Queries>>> && k_ > 2) {
-                const auto answers = predictions.template operator()<Size>(1,
-                    [](auto& row, Size i, Size y, double) { row[i] = y; });
-                // 位置変換を終えた配列を根の仮説列に転用し、同じ走査で各位置のラベルを記録する。
-                std::vector<Size> labels(m);
-                Size z = 0;
-                b.loop(m, [&](Size i) {
-                    slot[i] = i;
-                    labels[i] = z;
-                    if (i + 1 == end[z]) ++z;
-                });
-                std::vector<std::vector<std::vector<Size>>> work(turns - 1);
-                // 葉では回答ごとにラベルの質量を集計し、仮説の分割とコピーを省く。
-                struct Mass { Size group; double sum, peak, reference; };
-                std::vector<Mass> mass(k_);
-                using Subset = std::span<const Size>;
-                auto evaluate = [&](auto&& self, Size q, Size left, Subset subset) -> double {
-                    b.check();
-                    const auto& answer = answers[q];
-                    if (left == 1) {
-                        b.fill_zero(mass);
-                        b.template loop<256>(subset.size(), [&](Size j) {
-                            const Size i = subset[j], group = labels[i];
-                            auto& bin = mass[answer[i]];
-                            if (bin.group != group) { bin.group = group; bin.sum = 0; }
-                            bin.sum += root[i];
-                            if (group == leader) bin.reference = bin.sum;
-                            bin.peak = std::max(bin.peak, bin.sum);
-                        });
-                        double gain = 0;
-                        b.loop(k_, [&](Size y) { gain += mass[y].peak - mass[y].reference; });
-                        return gain;
-                    }
-                    // 同じ回答を出す仮説を次の節点に渡す。追加順がラベル順なので再整列は不要。
-                    auto& groups = work[left - 2];
-                    groups.resize(k_);
-                    b.loop(k_, [&](Size y) { groups[y].clear(); });
-                    b.template loop<256>(subset.size(), [&](Size j) {
-                        const Size i = subset[j];
-                        groups[answer[i]].push_back(i);
-                    });
-                    used[q] = 1;
-                    double total = 0;
-                    b.loop(k_, [&](Size y) {
-                        const Subset branch = groups[y];
-                        if (branch.empty()) return;
-                        // 回答直後の利得と、残りの全質問で達成できる利得の上限を求める。
-                        double sum = 0, peak = 0, reference = 0, upper = 0;
-                        b.template loop<256>(branch.size(), [&](Size j) {
-                            const Size i = branch[j], label_id = labels[i];
-                            sum += root[i];
-                            if (j + 1 == branch.size() || labels[branch[j + 1]] != label_id) {
-                                peak = std::max(peak, sum);
-                                if (label_id == leader) reference = sum;
-                                else upper += sum;
-                                sum = 0;
-                            }
-                        });
-                        double gain = peak - reference;
-                        for (Size j = 0; j < n && gain < upper; ++j) {
-                            if (used[j]) continue;
-                            gain = std::max(gain, self(self, j, left - 1, branch));
-                            if (depth == n) break;
-                        }
-                        total += gain;
-                    });
-                    used[q] = 0;
-                    return total;
-                };
-                search(evaluate, Subset(slot));
-                return result;
+        // 事前の最多ラベル以外の質量が、この枝で達成できる利得の上限。
+        auto improve = [&](auto& self, Size left, auto child, double gain, double upper) {
+            for (Size j = 0; j != n && gain < upper; ++j) {
+                if (used[j]) continue;
+                gain = std::max(gain, self(self, j, left - 1, child));
+                if (depth == n || b.stopped) break;
             }
-            const auto table = predictions.template operator()<double>(k_,
-                [m](auto& row, Size i, Size y, double prob) { row[y * m + i] = prob; });
+            return gain;
+        };
 
-            // 各枝は事前重みと尤度の積を持つ。正規化せずに葉の正答質量を合計できる。
-            // 次段の重みは読む前に全件を書き込む。深さごとに連続する m 要素を使う。
-            auto work = std::make_unique_for_overwrite<double[]>((turns - 1) * m);
-            auto evaluate = [&](auto&& self, Size q, Size left, const double* w) -> double {
-                b.check();
-                used[q] = 1;
-                double* next = left > 1 ? work.get() + (left - 2) * m : nullptr;
-                // 葉ではスコアだけを計算し、内部節点では次の探索用の重みと上限も作る。
-                auto branch = [&]<bool leaf>() {
-                    double total = 0;
-                    b.loop(k_, [&](Size y) {
-                        const double* row = table[q].data() + y * m;
-                        Size z = 0;
-                        double sum = 0, peak = 0, reference = 0, upper = 0;
-                        b.template loop<256>(m, [&](Size i) {
-                            const double p = w[i] * row[i];
-                            if constexpr (!leaf) next[i] = p;
-                            sum += p;
-                            if (i + 1 == end[z]) {
-                                peak = std::max(peak, sum);
-                                if (z == leader) reference = sum;
-                                else if constexpr (!leaf) upper += sum;
-                                ++z;
-                                sum = 0;
-                            }
-                        });
-                        double value = peak - reference;
-                        // 事前の最多ラベル以外の総質量が、この枝で達成できる改善の上限。
-                        if constexpr (!leaf) {
-                            for (Size j = 0; j < n && value < upper; ++j) {
-                                if (used[j]) continue;
-                                value = std::max(value, self(self, j, left - 1, next));
-                                if (depth == n) break;
-                            }
-                        }
-                        total += value;
+        // 二値では連続した2行を走査する。多値の確定回答では可能な仮説を回答別に絞る。
+        if (std::integral<Prediction<QueryAt<Queries>>> && k_ > 2) {
+            const auto answers = predictions<Size>(queries, b, 1, slot,
+                [](Size, auto& row, Size i, Size y, double) { row[i] = y; });
+            if (b.expired()) return expired_plan;
+            // 位置変換を終えた配列を根の仮説列に転用し、同じ走査で各位置のラベルを記録する。
+            std::vector<Size> labels(m);
+            Size z = 0;
+            b.loop(m, [&](Size i) {
+                slot[i] = i;
+                labels[i] = z;
+                if (i + 1 == end[z]) ++z;
+            });
+            struct Group { std::vector<Size> indices; double upper = 0; };
+            std::vector<std::vector<Group>> work(turns - 1);
+            // 葉では回答ごとにラベルの質量を集計し、仮説の分割とコピーを省く。
+            struct Mass { Size group; double sum, peak, reference; };
+            std::vector<Mass> mass(k_);
+            using Subset = std::span<const Size>;
+            auto evaluate = [&](auto&& self, Size q, Size left, Subset subset) -> double {
+                if (b.expired()) return 0;
+                const auto& answer = answers[q];
+                if (left == 1) {
+                    b.template loop<256>(subset.size(), [&](Size j) {
+                        const Size i = subset[j], group = labels[i];
+                        auto& bin = mass[answer[i]];
+                        bin.sum = (bin.group == group ? bin.sum : 0) + root[i];
+                        bin.group = group;
+                        if (group == leader) bin.reference = bin.sum;
+                        bin.peak = std::max(bin.peak, bin.sum);
                     });
-                    return total;
-                };
-                const double total = left == 1 ? branch.template operator()<true>()
-                                               : branch.template operator()<false>();
+                    double gain = 0;
+                    b.loop(k_, [&](Size y) {
+                        gain += mass[y].peak - mass[y].reference;
+                        mass[y] = {};
+                    });
+                    return gain;
+                }
+                // 同じ回答を出す仮説を次の節点に渡す。追加順がラベル順なので再整列は不要。
+                auto& groups = work[left - 2];
+                groups.resize(k_);
+                b.template loop<256>(subset.size(), [&](Size j) {
+                    const Size i = subset[j];
+                    auto& group = groups[answer[i]];
+                    group.indices.push_back(i);
+                    if (labels[i] != leader) group.upper += root[i];
+                });
+                used[q] = 1;
+                double total = 0;
+                b.loop(k_, [&](Size y) {
+                    auto& group = groups[y];
+                    const Subset branch = group.indices;
+                    if (branch.empty()) return;
+                    // 両端のラベルが同じなら正答が確定。使用後に次の候補用に空ける。
+                    total += labels[branch.front()] == labels[branch.back()] ? group.upper
+                           : improve(self, left, branch, 0, group.upper);
+                    group.indices.clear();
+                    group.upper = 0;
+                });
                 used[q] = 0;
                 return total;
             };
-            search(evaluate, root.data());
-        } catch (Expired&) {
-            result.timed_out = true;
+            search(evaluate, Subset(slot));
+            return result;
         }
+        const auto table = predictions<double>(queries, b, k_, slot,
+            [m](Size, auto& row, Size i, Size y, double prob) { row[y * m + i] = prob; });
+
+        if (b.expired()) return expired_plan;
+        // 各枝は事前重みと尤度の積を持つ。正規化せずに葉の正答質量を合計できる。
+        // 次段の重みは読む前に全件を書き込む。深さごとに連続する m 要素を使う。
+        auto work = std::make_unique_for_overwrite<double[]>((turns - 1) * m);
+        auto evaluate = [&](auto&& self, Size q, Size left, const double* w) -> double {
+            if (b.expired()) return 0;
+            used[q] = 1;
+            double* next = left > 1 ? work.get() + (left - 2) * m : nullptr;
+            // 葉ではスコアだけを計算し、内部節点では次の探索用の重みと上限も作る。
+            double total = 0;
+            b.loop(k_, [&](Size y) {
+                const double* row = table[q].data() + y * m;
+                Size z = 0;
+                double sum = 0, peak = 0, reference = 0, upper = 0;
+                b.template loop<256>(m, [&](Size i) {
+                    const double p = w[i] * row[i];
+                    if (next) next[i] = p;
+                    sum += p;
+                    if (i + 1 == end[z]) {
+                        peak = std::max(peak, sum);
+                        if (z == leader) reference = sum;
+                        else if (next) upper += sum;
+                        ++z;
+                        sum = 0;
+                    }
+                });
+                total += next ? improve(self, left, next, peak - reference, upper) : peak - reference;
+            });
+            used[q] = 0;
+            return total;
+        };
+        search(evaluate, root.data());
         return result;
     }
 
@@ -842,88 +1253,56 @@ public:
     template<class Queries, class Value>
     Result select_for_squared_error(const Queries& queries, Value&& value, const Options& opt = no_limit) const {
         return run(queries, opt, [&](const Budget& b, auto scan) {
-            // 重み最大の仮説を原点にし、全て同じ値なら予測を省く。
-            std::vector<double> values(count());
-            Size pivot = 0;
-            double max_weight = 0;
-            bool varies = false, wide = false;
-            each(b, [&](Size i, Size h, double w) {
-                const double x = values[i] = static_cast<double>(value(h));
-                assert(std::isfinite(x));
-                if (x != values[0]) varies = true;
-                if (w > max_weight) { max_weight = w; pivot = i; }
-                // 重みや対象値の桁が極端なら、後の積と差を拡張精度で集計する。
-                constexpr double bound = 0x1p128;
-                const double v = std::abs(x);
-                if (w < 1 / bound || v > bound || (v > 0 && v < 1 / bound)) wide = true;
-            });
-            if (!varies) { scan(zero); return; }
+            auto x = target_values(value, b);
+            if (!x.varies) { scan(zero); return; }
+            const Size pivot = x.pivot;
+            const double max_weight = weights_[hypothesis(pivot)];
 
-            // 最も重い仮説の値を引いてから加重平均を求め、大きな共通部分での桁落ちを避ける。
-            const double origin = values[pivot];
-            long double offset = 0, total = 0;
-            each(b, [&](Size i, Size, double w) {
-                offset += w * (static_cast<long double>(values[i]) - origin);
-                total += w;
-            });
-            offset /= total;
-
-            // 重みを2^512倍し、ごく小さい回答確率との積も保つ。極端な入力には拡張精度を使う。
+            // 各値を読み取った位置に重み付き偏差を書き戻す。
             using P = Prediction<QueryAt<Queries>>;
-            auto evaluate = [&]<class T>(std::vector<T>& centered) {
-                constexpr double scale = 0x1p512;
-                auto mass = answer_bins<P, T>(k_), covariance = answer_bins<P, T>(k_);
-                auto first = answer_bins<P>(std::integral<P> ? 0 : k_);
-                each(b, [&](Size i, Size, double w) {
-                    const long double d = (static_cast<long double>(values[i]) - origin) - offset;
-                    centered[i] = static_cast<T>((w * scale) * d);
-                });
-                scan([&](const auto& q) {
-                    if constexpr (std::integral<P>) {
-                        b.loop(k_, [&](Size y) { mass[y] = covariance[y] = 0; });
-                    } else {
-                        // 最も重い仮説の予測を基準にする。全てが同じ分布なら共分散は厳密に0。
-                        Size h = hypothesis(pivot);
-                        outcomes(model_(h, q), b, [&](Size y, double prob) {
-                            first[y] = prob;
-                            covariance[y] = 0;
-                            mass[y] = static_cast<T>(max_weight * scale) * prob;
-                        });
+            auto mass = answer_bins<P>(k_), covariance = answer_bins<P>(k_);
+            auto first = answer_bins<P>(std::integral<P> ? 0 : k_);
+            each(b, [&](Size i, Size, double w) { x.values[i] = w * x.centered(i); });
+            scan([&](const auto& q) {
+                if constexpr (std::integral<P>) {
+                    b.loop(k_, [&](Size y) { mass[y] = covariance[y] = 0; });
+                } else {
+                    // 最も重い仮説の予測を基準にする。全てが同じ分布なら共分散は厳密に0。
+                    Size h = hypothesis(pivot);
+                    outcomes(model_(h, q), b, [&](Size y, double prob) {
+                        first[y] = prob;
+                        covariance[y] = 0;
+                        mass[y] = max_weight * prob;
+                    });
+                }
+                each(b, [&](Size i, Size h, double w) {
+                    if constexpr (!std::integral<P>) {
+                        if (i == pivot) return;
                     }
-                    each(b, [&](Size i, Size h, double w) {
-                        if constexpr (!std::integral<P>) {
-                            if (i == pivot) return;
-                        }
-                        const double weight = w * scale;
-                        outcomes(model_(h, q), b, [&](Size y, double prob) {
-                            mass[y] += static_cast<T>(weight) * prob;
-                            if constexpr (std::integral<P>) covariance[y] += centered[i];
-                            else covariance[y] += centered[i] * (static_cast<T>(prob) - first[y]);
-                        });
+                    outcomes(model_(h, q), b, [&](Size y, double prob) {
+                        mass[y] += w * prob;
+                        if constexpr (std::integral<P>) covariance[y] += x.values[i];
+                        else if (!std::floating_point<P> || y == 1)
+                            covariance[y] += x.values[i] * (prob - first[y]);
                     });
-                    // 利得は回答別の共分散の二乗を回答質量で割った和。
-                    // 共分散の総和は0なので、最多回答には残りの回答の和の逆符号を使う。
-                    Size anchor = 0;
-                    long double gain = 0, rest = 0;
-                    b.loop(mass.size() - 1, [&](Size i) {
-                        Size y = i + 1;
-                        if (mass[y] > mass[anchor]) std::swap(y, anchor);
-                        if (mass[y] == 0) return;
-                        const long double c = covariance[y];
-                        gain += c * c / mass[y];
-                        rest += c;
-                    });
-                    gain += rest * rest / mass[anchor];
-                    return static_cast<double>(gain / scale);
                 });
-            };
-            if (wide) {
-                std::vector<long double> centered(count());
-                evaluate(centered);
-            } else {
-                // 各対象値を読み取った位置に、その仮説の重み付き偏差を書き戻す。
-                evaluate(values);
-            }
+                // 二値の共分散は符号だけが異なる。1-p の丸めによる差分の消失も避ける。
+                if constexpr (std::floating_point<P>) covariance[0] = -covariance[1];
+                // 利得は回答別の共分散の二乗を回答質量で割った和。
+                // 共分散の総和は0なので、最多回答には残りの回答の和の逆符号を使う。
+                Size anchor = 0;
+                double gain = 0, rest = 0;
+                b.loop(mass.size() - 1, [&](Size i) {
+                    Size y = i + 1;
+                    if (mass[y] > mass[anchor]) std::swap(y, anchor);
+                    if (mass[y] == 0) return;
+                    const double c = covariance[y];
+                    gain += c / mass[y] * c;
+                    rest += c;
+                });
+                if (!b.stopped) gain += rest / mass[anchor] * rest;
+                return gain;
+            });
         });
     }
 
@@ -938,31 +1317,23 @@ public:
             assert(a <= std::vector<double>().max_size() / k_);
             if (a == 1) { scan(zero); return; }
             // 1 MiBまでの行は保持する。上限を超えた分だけ一時行を使う。
-            const Size saved = std::min(count(), Size(131072) / a);
+            const Size saved = std::min(count(), Size(131072) / std::max(a, Size{1}));
             std::vector<double> cache((saved + (saved < count())) * a), mean(a);
             auto row_at = [&](Size i) { return cache.data() + std::min(i, saved) * a; };
-            double scale = 1;
             auto read_row = [&](Size h, double* row) {
-                double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                double lo = std::numeric_limits<double>::infinity();
                 b.loop(a, [&](Size j) {
                     row[j] = static_cast<double>(loss(actions[j], h));
                     assert(std::isfinite(row[j]));
                     lo = std::min(lo, row[j]);
-                    hi = std::max(hi, row[j]);
                 });
-                return std::pair{lo, hi};
+                return lo;
             };
 
-            // 仮説ごとの最小損失を共通項として引き、不要な高損失行動による桁落ちを防ぐ。
+            // 仮説ごとの最小損失を共通項として引き、平均の桁落ちを減らす。
             each(b, [&](Size i, Size h, double w) {
                 double* row = row_at(i);
-                const auto [lo, hi] = read_row(h, row);
-                // 損失幅が double を超える行は中点を原点にし、後段の行動差だけを半分の単位にする。
-                double origin = lo;
-                if (!std::isfinite(hi - lo)) {
-                    origin = std::midpoint(lo, hi);
-                    scale = 0.5;
-                }
+                const double origin = read_row(h, row);
                 b.loop(a, [&](Size j) { mean[j] += w * (row[j] - origin); });
             });
             Size best = 0;
@@ -970,51 +1341,33 @@ public:
 
             // 全計算で共通の基準行動を使う。再計算する行も同じ処理で損失差に変換する。
             auto make_delta = [&](double* row, double w) {
-                const double ref = scale * row[best];
-                b.loop(a, [&](Size j) { row[j] = w * (ref - scale * row[j]); });
+                const double ref = row[best];
+                b.loop(a, [&](Size j) { row[j] = w * (ref - row[j]); });
             };
             b.loop(saved, [&](Size i) {
                 const Size h = hypothesis(i);
                 make_delta(cache.data() + i * a, weights_[h]);
             });
 
-            // 全仮説で基準行動以下の利得しかない行動は、事後でも優位にならない。
-            Size columns = a;
-            if (saved == count()) {
-                auto useful = [&](Size j) {
-                    if (j == best) return false;  // 基準行動自身との差は全て0
-                    for (Size i = 0; i < saved; ++i) {
-                        if ((i & 255) == 0) b.check();
-                        if (cache[i * a + j] > 0) return true;
-                    }
-                    return false;
-                };
-                // 不要列を末尾側の有用列で埋め、各行の先頭に有用列だけを残す。
-                for (Size j = 0; j < columns; ++j) {
-                    if (useful(j)) continue;
-                    do { --columns; } while (j < columns && !useful(columns));
-                    if (j < columns) {
-                        b.loop(saved, [&](Size i) { cache[i * a + j] = cache[i * a + columns]; });
-                    }
-                }
-                if (columns == 0) { scan(zero); return; }
-            }
+            // 全行がそろうときだけ、どの仮説でも改善しない行動を省ける。
+            const Size columns = saved == count() ? useful_columns(cache, a, best, b) : a;
+            if (columns == 0) { scan(zero); return; }
             // 一つの損失差だけが残った場合は、回答別の正負の総量から利得を求める。
             using P = Prediction<QueryAt<Queries>>;
             if (columns == 1) {
                 auto table = answer_bins<P>(k_);
                 scan([&](const auto& q) {
-                    b.fill_zero(table);
                     each(b, [&](Size i, Size h, double) {
                         const double d = cache[i * a];
                         outcomes(model_(h, q), b, [&](Size y, double p) { table[y] += p * d; });
                     });
                     double pos = 0, neg = 0;
                     b.loop(table.size(), [&](Size y) {
-                        pos += std::max(table[y], 0.0);
-                        neg += std::max(-table[y], 0.0);
+                        const double v = std::exchange(table[y], 0.0);
+                        pos += std::max(v, 0.0);
+                        neg += std::max(-v, 0.0);
                     });
-                    return std::min(pos, neg) / scale;
+                    return std::min(pos, neg);
                 });
                 return;
             }
@@ -1024,7 +1377,6 @@ public:
             std::vector<std::array<double, width>> panel(blocks ? k_ : 0);
             std::vector<double> table(k_ * columns);
             scan([&](const auto& q) {
-                b.fill_zero(table);
                 // 確率モデルでは、キャッシュにある複数仮説の寄与をまとめて損失表に加える。
                 if constexpr (!std::integral<P>) {
                     b.template loop<32 / width>(blocks, [&](Size block) {
@@ -1065,7 +1417,7 @@ public:
                 b.loop(k_, [&](Size y) {
                     double v = 0;
                     b.loop(columns, [&](Size j) {
-                        const double d = table[y * columns + j];
+                        const double d = std::exchange(table[y * columns + j], 0.0);
                         mean[j] += d;
                         v = std::max(v, d);
                     });
@@ -1073,7 +1425,7 @@ public:
                 });
                 double before = 0;
                 b.loop(columns, [&](Size j) { before = std::max(before, mean[j]); });
-                return (gain - before) / scale;
+                return gain - before;
             });
         }, cost);
     }
@@ -1085,6 +1437,159 @@ public:
         return select_for_decision(queries, actions, loss, zero, opt);
     }
 
+    // 以下の先読みは最初に聞く1問を返す。実回答を observe し、その位置を除いて再計画する。
+    // 整数ラベルの D 問後の期待情報利得を最大化する O(N log N + (QK)^D N)
+    template<class Queries, class Label>
+    PlanResult select_for_target_plan(const Queries& queries, Label&& label, Size turns,
+                                      const Options& opt = no_limit) const {
+        return plan<true>(queries, turns, opt, [&] { return select_for_target(queries, label, opt); },
+            [&](const Budget& b, const auto& weights, bool& constant, bool& unique) {
+                auto [slot, g] = label_groups(label, b);
+                constant = g == 1;
+                // 各ラベルが一意なら仮説全体の計算をそのまま使う。
+                unique = g == count();
+                const Size groups = constant || unique ? 0 : g;
+                std::vector<double> prior(groups);
+                if (groups) b.loop(count(), [&](Size i) { prior[slot[i]] += weights[i]; });
+                // 回答列ごとにラベルの分布が事前分布からどれだけ変化したかをビットで測る。
+                return [&, slot = std::move(slot), mass = std::vector<double>(groups), prior = std::move(prior)]
+                       (Size size, auto at) mutable {
+                    double p = 0;
+                    b.template loop<256>(size, [&](Size j) {
+                        const auto [i, w] = at(j);
+                        mass[slot[i]] += w;
+                        p += w;
+                    });
+                    double gain = 0;
+                    b.loop(mass.size(), [&](Size z) {
+                        const double w = std::exchange(mass[z], 0.0);
+                        if (w > 0) gain += w * std::log2((w / p) / prior[z]);
+                    });
+                    return gain;
+                };
+            });
+    }
+
+    // 仮説全体の D 問後の期待情報利得を最大化する O((QK)^D N)
+    template<class Queries>
+    PlanResult select_plan(const Queries& queries, Size turns, const Options& opt = no_limit) const {
+        return plan<true>(queries, turns, opt, [&] { return select(queries, opt); },
+            [](const Budget&, const auto&, bool&, bool&) { return zero; });
+    }
+
+    // 1問の情報利得で F=max(finalists,D) 問に絞る。approximate() が偽でも候補外の組合せは未探索
+    // 共通標本 S 個を使う。絞り込み時 O(N+QSK+Q log Q+(FK)^D N)、省略時 O((QK)^D N)
+    template<class Queries, std::uniform_random_bit_generator Rng>
+    ScreenedPlanResult select_screened_plan(const Queries& queries, Size samples, Size finalists,
+                                            Size turns, Rng& rng, const Options& opt = no_limit) const {
+        assert(samples > 0 && finalists > 0 && turns > 0);
+        if (turns == 1) {
+            const auto r = select_screened(queries, samples, finalists, rng, opt);
+            return {{r, Size(r.best.has_value())}, r.screened};
+        }
+        finalists = std::max(finalists, turns);
+        if (k_ == 1 || count() == 1 || finalists >= std::ranges::size(queries))
+            return {select_plan(queries, turns, opt), 0};
+
+        const Budget b(opt);
+        ScreenedResult r;
+        auto top = shortlist(queries, samples, finalists, rng, b, r, true);
+        if (!b.expired()) {
+            // 質問本体を複製せず、添字だけを変換する。
+            const auto subset = top | std::views::transform([&](const auto& key) -> decltype(auto) {
+                return queries[key.second];
+            });
+            auto result = select_plan(subset, turns, {.deadline = b.end});
+            // 全仮説ですでに1問目を全件比較済みなら、同じ深さの部分結果で上書きしない。
+            if (result.best && (result.turns > 1 || samples < count())) {
+                result.best->index = top[result.best->index].second;
+                return {result, r.screened};
+            }
+        }
+        // 精査が終わらなければ1問の値を返す。標本数が十分ならこの値も全仮説で計算済み。
+        if (samples >= count()) r.evaluated = r.screened;
+        r.timed_out = true;
+        return {{r, Size(r.best.has_value())}, r.screened};
+    }
+
+    // D 問後の期待二乗誤差の減少を最大化する O((QK)^D N)
+    template<class Queries, class Value>
+    PlanResult select_for_squared_error_plan(const Queries& queries, Value&& value, Size turns,
+                                             const Options& opt = no_limit) const {
+        return plan(queries, turns, opt, [&] { return select_for_squared_error(queries, value, opt); },
+            [&](const Budget& b, const auto& prior, bool& constant, bool&) {
+                auto x = target_values(value, b);
+                constant = !x.varies;
+                if (!constant) b.loop(x.values.size(), [&](Size i) { x.values[i] = prior[i] * x.centered(i); });
+                return [&, pivot = x.pivot, delta = std::move(x.values)](Size size, auto at) {
+                    // 重み付き偏差の総和は0。全仮説が残る枝では共通の確率を引いて桁落ちを避ける。
+                    const double base = size == delta.size() ? at(pivot).second : 0;
+                    double p = 0, sum = 0;
+                    b.template loop<256>(size, [&](Size j) {
+                        const auto [i, prob] = at(j);
+                        p += prior[i] * prob;
+                        sum += (prob - base) * delta[i];
+                    });
+                    return p > 0 ? sum / p * sum : 0;
+                };
+            });
+    }
+
+    // 指定問数を使い切る。score は最小期待損失の改善量 gain から全質問の期待費用を引いた値
+    // 回答に応じた後続質問も含めて期待純利得を最大化する O((QK)^D NA)
+    template<class Queries, class Actions, class Loss, class Cost>
+    PlanResult select_for_decision_plan(const Queries& queries, const Actions& actions, Loss&& loss,
+                                        Size turns, Cost&& cost, const Options& opt = no_limit) const
+        requires std::invocable<Cost&, const QueryAt<Queries>&> {
+        const Size a = std::ranges::size(actions);
+        assert(std::ranges::size(queries) == 0 || a > 0);
+        return plan(queries, turns, opt, [&] { return select_for_decision(queries, actions, loss, cost, opt); },
+            [&](const Budget& b, const auto& prior, bool& constant, bool&) {
+                assert(a <= std::vector<double>().max_size() / count());
+                std::vector<double> delta(count() * a);
+                const auto initial = best_action(actions, loss, b, [&](Size i, Size j, double v) {
+                    delta[i * a + j] = v;
+                });
+                // 質問前の最良行動を基準として、各仮説で行動を変更する利得を保存する。
+                b.loop(count(), [&](Size i) {
+                    auto* row = delta.data() + i * a;
+                    const auto base = row[initial.index];
+                    b.loop(a, [&](Size j) { row[j] = prior[i] * (base - row[j]); });
+                });
+                const Size columns = useful_columns(delta, a, initial.index, b);
+                constant = columns == 0;
+                // 同じ仮説の回答確率を隣り合う行動で使い回す。最大4行動を同時に集計する。
+                return [&, columns, delta = std::move(delta)](Size size, auto at) {
+                    double best = 0;
+                    auto evaluate = [&](Size j, auto gains) {
+                        b.template loop<256>(size, [&](Size i) {
+                            const auto [h, prob] = at(i);
+                            for (Size k = 0; k < gains.size(); ++k)
+                                gains[k] += prob * delta[h * a + j + k];
+                        });
+                        best = std::max(best, std::ranges::max(gains));
+                    };
+                    b.loop(columns / 4, [&](Size j) { evaluate(4 * j, std::array<double, 4>{}); });
+                    // 確率モデルでは端数も2行動で積を共有する。確定回答は積が不要なので1行動ずつ足す。
+                    const Size tail = columns - columns % 4;
+                    if constexpr (std::integral<Prediction<QueryAt<Queries>>>) {
+                        for (Size j = tail; j < columns; ++j) evaluate(j, std::array<double, 1>{});
+                    } else {
+                        if (columns % 4 >= 2) evaluate(tail, std::array<double, 2>{});
+                        if (columns % 2) evaluate(columns - 1, std::array<double, 1>{});
+                    }
+                    return best;
+                };
+            }, cost, a == 1);
+    }
+
+    // 費用を0として D 問後の最小期待損失の改善量を最大化する O((QK)^D NA)
+    template<class Queries, class Actions, class Loss>
+    PlanResult select_for_decision_plan(const Queries& queries, const Actions& actions, Loss&& loss,
+                                        Size turns, const Options& opt = no_limit) const {
+        return select_for_decision_plan(queries, actions, loss, turns, zero, opt);
+    }
+
     // 実回答の自然対数尤度（不可能は負の無限大）で更新し、全て不可能なら元に戻す O(N)
     template<class LogLike>
     bool observe_log_likelihood(LogLike&& log_like) {
@@ -1092,7 +1597,6 @@ public:
         const Size n = weights_.size();
         pending_.resize(n);
         double peak_like = neg_inf, min_like = std::numeric_limits<double>::infinity();
-        bool wide = !wide_logs_.empty();
         // 表示から消えた有限重みがなければ、以前に不可能と確定した仮説を全走査から省く。
         const bool sparse = !hidden_ && !active_.empty();
         auto possible = [&](auto f) {
@@ -1106,53 +1610,22 @@ public:
             pending_[h] = ll;
             peak_like = std::max(peak_like, ll);
             min_like = std::min(min_like, ll);
-            // 絶対値が2^24を超えると double の刻み幅は約4e-9以上になる。
-            if (ll != neg_inf && (std::abs(ll) > 0x1p24 || logs_[h] < -0x1p24)) wide = true;
         });
         if (peak_like == neg_inf) return false;
         if (peak_like == min_like) return true;
 
+        // 対数重みの最大値を0に移す。表示で0に丸まっても有限な対数重みは残す。
+        double peak = neg_inf;
+        possible([&](Size h) {
+            logs_[h] += pending_[h] - peak_like;
+            peak = std::max(peak, logs_[h]);
+        });
         double sum = 0;
-        auto store_weight = [&](Size h, auto log_ratio) {
-            // exp(-746) は double の最小正数の半分未満。対数側には元の値が残る。
-            weights_[h] = log_ratio < -746 ? 0.0 : std::exp(static_cast<double>(log_ratio));
+        possible([&](Size h) {
+            logs_[h] -= peak;
+            weights_[h] = std::exp(logs_[h]);
             sum += weights_[h];
-        };
-        if (wide) {
-            // 巨大な証拠とその逆が続いたときも、それ以前の小さな対数オッズを残す。
-            if (wide_logs_.empty()) {
-                wide_logs_.reserve(n);
-                for (double v : logs_) wide_logs_.emplace_back(v, 0);
-            }
-            LogPair peak{neg_inf, 0};
-            possible([&](Size h) {
-                auto& entry = wide_logs_[h];
-                if (pending_[h] == neg_inf) {
-                    logs_[h] = neg_inf;
-                    entry = {neg_inf, 0};
-                } else {
-                    const auto [high, error] = split_sum(entry.first, pending_[h]);
-                    entry = split_sum(high, entry.second + error);
-                    peak = std::max(peak, entry);
-                }
-            });
-            possible([&](Size h) {
-                const auto [hi, lo] = wide_logs_[h];
-                const long double d = (hi - peak.first) + (lo - peak.second);
-                store_weight(h, d);
-            });
-        } else {
-            // 通常の尤度は double で中心化し、最大の重みを1としてから正規化する。
-            double peak = neg_inf;
-            possible([&](Size h) {
-                logs_[h] += pending_[h] - peak_like;
-                peak = std::max(peak, logs_[h]);
-            });
-            possible([&](Size h) {
-                logs_[h] -= peak;
-                store_weight(h, logs_[h]);
-            });
-        }
+        });
         normalize(sum, sparse);
         return true;
     }
@@ -1172,8 +1645,7 @@ public:
                 return static_cast<Size>(pred) == y ? 0.0 : neg_inf;
             } else if constexpr (std::floating_point<P>) {
                 // 回答0では、小さい回答1の確率も log1p で保持する。
-                const double p = static_cast<double>(pred);
-                assert(k_ == 2 && p >= 0 && p <= 1);
+                const double p = binary_probability(static_cast<double>(pred));
                 return y == 1 ? std::log(p) : std::log1p(-p);
             } else {
 #ifndef NDEBUG
@@ -1189,7 +1661,7 @@ public:
 #include <source_location>
 namespace active_query_test {
 using Size = std::size_t;
-using Real = long double;
+using Real = long double;  // 照合する参照値の計算専用
 using Row = std::vector<double>;
 using Matrix = std::vector<Row>;
 using Tensor = std::vector<Matrix>;
@@ -1198,13 +1670,13 @@ using Dist = std::vector<Real>;
 void check(bool ok, std::source_location where = std::source_location::current()) {
     if (!ok) {
         std::cerr << where.file_name() << ':' << where.line() << '\n';
-        throw std::runtime_error("検査条件が不成立");
+        std::abort();
     }
 }
-void near(Real a, Real b, Real eps = 2e-11L) {
+void near(Real a, Real b, Real eps = 2e-11L, std::source_location where = std::source_location::current()) {
     if (!(std::abs(a - b) <= eps * (1 + std::abs(b)))) {
-        std::cerr << std::setprecision(19) << a << " != " << b << '\n';
-        throw std::runtime_error("参照値との不一致");
+        std::cerr << where.line() << ": " << std::setprecision(19) << a << " != " << b << '\n';
+        std::abort();
     }
 }
 Real entropy(const Dist& p) {
@@ -1651,12 +2123,12 @@ void finite_horizon() {
 void numerical_edges() {
     const auto bit = [](Size h,int) {return h%2;};
     ActiveQuerySelector s(2,2,bit);
-    constexpr double big = std::numeric_limits<double>::max();
+    constexpr double big = 8000.;
     check(s.observe_log_likelihood([&](Size h){return h ? big : -big;}));
     check(s.weights()[0]==0);
     check(s.observe_log_likelihood([&](Size h){return h ? -big : big;}));
     near(s.weights()[0],0.5);
-    s.reset(std::array{big,std::numeric_limits<double>::denorm_min()});
+    s.reset(std::array{std::numeric_limits<double>::max(),std::numeric_limits<double>::denorm_min()});
     check(s.weights()[1]==0);
     check(s.observe(0,1));
     near(s.weights()[1],1);
@@ -1674,7 +2146,7 @@ void numerical_edges() {
     near(r.best->gain,512.0L/1025);
 }
 
-// 行動と仮説の並べ替え、極端な尺度でも表現できる利得、推奨順位を直接検査する。
+// 行動と仮説の並べ替え、尺度の異なる利得、推奨順位を直接検査する。
 void scale_and_order() {
     const std::array<double, 3> values{1e16, 0, 1};
     const std::array<double, 3> raw{1e-40, 1, 1};
@@ -1705,12 +2177,12 @@ void scale_and_order() {
         } while (std::next_permutation(actions.begin(), actions.end()));
     } while (std::next_permutation(order.begin(), order.end()));
 
-    const double limit = std::numeric_limits<double>::max();
+    const double limit = 1e12;
     auto reveal = [](Size h, int q) { return q != 0 && h != 0; };
     ActiveQuerySelector s(std::array{3., 1.}, 2, reveal);
     auto extreme_loss = [&](int a, Size h) { return static_cast<Size>(a) == h ? -limit : limit; };
     near(s.select_for_decision(qs, qs, extreme_loss).best->gain / limit, 0.5);
-    s.reset(std::array{1., 1e-311});
+    s.reset(std::array{1., 1e-30});
     const long double delta = 2.0L * limit;
     const long double variance = static_cast<long double>(s.weights()[1]) * delta * delta;
     auto extreme_value = [&](Size h) { return h == 0 ? -limit : limit; };
@@ -1720,7 +2192,7 @@ void scale_and_order() {
 // 非対称事前・中間の小さな証拠を伴う、大きさの異なる尤度の往復を検査する。
 void evidence_precision() {
     ActiveQuerySelector s(std::array{1., 2., 3.}, 2, [](Size h, int) { return h != 0; });
-    for (double evidence : {1e17, 1e200, std::numeric_limits<double>::max()}) {
+    for (double evidence : {800., 4000., 32000.}) {
         s.reset(std::array{1., 2., 3.});
         check(s.observe_log_likelihood([&](Size h) { return h == 1 ? -evidence : 0.; }));
         check(s.weights()[1] == 0);
@@ -1777,11 +2249,11 @@ void callback_contracts() {
     check(calls == 4 && costs == 6);
 }
 
-// 確定的な除外と丸めによる0を区別し、通常・拡張精度のどちらでも小さな仮説を復活させる。
+// 確定的な除外と丸めによる0を区別し、有限な対数重みが残る仮説を復活させる。
 void sparse_posterior() {
     const std::array prior{0.0, 2.0, 1.0, 3.0, 0.0};
     ActiveQuerySelector s(prior, 3, [](Size h, int) { return h % 3; });
-    for (double evidence : {1000.0, 1e100}) {
+    for (double evidence : {1000.0, 100000.0}) {
         s.reset(prior);
         check(s.observe_log_likelihood([](Size h) { return h == 3 ? -INFINITY : 0.0; }));
         check(s.observe_log_likelihood([&](Size h) { return h == 2 ? -evidence : 0.0; }));
@@ -1839,12 +2311,12 @@ void callback_overloads() {
     near(three.select_for_squared_error(qualified, [](Size h) { return h; }).best->gain, 0.25L);
 }
 
-// 稀な仮説と回答の同時確率がdoubleで消えても、表現できる二乗誤差の利得を保つ。
+// 稀な仮説と回答の同時確率が小さい場合の二乗誤差の利得を解析解と照合する。
 void rare_squared_error() {
     const std::array qs{0, 1};
     for (const auto [weight, probability, x] : {
-            std::array{1e-200, 1e-200, 1e200}, std::array{1e-30, 1e-300, 1e30},
-            std::array{1e-200, 1e-200, 1e40}, std::array{0.0625, 1e-320, 1e12}}) {
+            std::array{1e-30, 1e-35, 1e6}, std::array{1e-12, 1e-18, 1e7},
+            std::array{1e-20, 1e-3, 1e-9}, std::array{0.0625, 1e-90, 1e12}}) {
         ActiveQuerySelector s(std::array{1., weight}, 2, [&](Size h, int q) {
             return h == 1 && q == 1 ? probability : 0.;
         });
@@ -1859,12 +2331,26 @@ void rare_squared_error() {
 
     // 全仮説で同じ回答分布なら、大きな対象値でも利得は厳密に0。
     const std::array raw{2., 7., 13., 3., 1., 5., 12.};
-    for (double x : {1e12, 1e190, 1e300}) {
+    for (double x : {1e6, 1e12, 1e30}) {
         auto target = [x](Size h) { return h % 3 ? x : 0.; };
         ActiveQuerySelector binary(raw, 2, [](Size, int q) { return q ? 0.456 : 0.12345678901234; });
         ActiveQuerySelector dense(raw, 3, [](Size, int) { return std::array{0.21, 0.36, 0.43}; });
         check(binary.select_for_squared_error(qs, target).best->gain == 0);
         check(dense.select_for_squared_error(qs, target).best->gain == 0);
+    }
+
+    // 回答1の方が多く、回答0の確率差が 1-p の丸めで消える場合も元の差から計算する。
+    {
+        constexpr double p = 0.25;
+        ActiveQuerySelector s(std::array{4., 1., 3.}, 2, [](Size h, int) {
+            if (h == 2) return 1.;
+            return h == 1 ? std::nextafter(p, 1.) : p;
+        });
+        auto value = [](Size h) { return std::array{1., -4., 0.}[h]; };
+        const Real cov = -0.5L * (std::nextafter(p, 1.) - p);
+        const Real m = (4 * p + std::nextafter(p, 1.) + 3) / 8;
+        const auto r = s.select_for_squared_error(std::array{0}, value);
+        near(r.best->gain / (cov * cov / (m * (1 - m))), 1);
     }
 
     // 二値確率がdoubleの1刻みだけ違う。仮説順を逆転しても解析解に一致する。
@@ -2084,7 +2570,333 @@ void deadlines() {
     check(d.timed_out && !d.best && d.evaluated == 0);
     const auto t = s.select_for_target(qs,[](Size h){return h;},{.deadline=end});
     check(t.timed_out && !t.best);
+
+    // 大きい回答列の取得中に期限を過ぎても、途中までの和を検査したり採用したりしない。
+    std::array<double, 256> row{};
+    row.back() = 1;
+    ActiveQuerySelector many(2, row.size(), [&](Size, int) {
+        std::this_thread::sleep_until(end);
+        return std::span(row);
+    });
+    end = Clock::now() + std::chrono::milliseconds(5);
+    const auto partial = many.select(qs, {.deadline=end});
+    check(partial.timed_out && !partial.best && !partial.evaluated);
 }
+
+// 枝ごとに事後分布を正規化し、質問後の損失を直接最小化する全列挙との比較。
+void plan_oracles() {
+    std::mt19937 rng(107);
+    for (int trial = 0; trial < 120; ++trial) {
+        const Size n = 3 + rng() % 6, k = 2 + rng() % 2, nq = 3 + rng() % 3;
+        const Size turns = 1 + rng() % 3;
+        Row w(n), x(n), fees(nq);
+        std::vector<Size> group(n), queries(nq);
+        std::iota(queries.begin(), queries.end(), Size{0});
+        std::shuffle(queries.begin(), queries.end(), rng);
+        const std::array<Size, 3> actions{2, 0, 1};
+        Matrix losses(3, Row(n));
+        for (Size h = 0; h < n; ++h) {
+            w[h] = h ? static_cast<double>(1 + rng() % 11) : 0;
+            group[h] = rng() % 3;
+            x[h] = static_cast<double>(rng() % 31) - 10;
+            for (auto& row : losses) row[h] = static_cast<double>(rng() % 23) - 7;
+        }
+        Tensor table(nq, Matrix(n, Row(k)));
+        for (Size q = 0; q < nq; ++q) {
+            fees[q] = (static_cast<double>(rng() % 17) - 3) / 17;
+            for (auto& row : table[q]) {
+                if (trial % 3) for (double& p : row) p = static_cast<double>(rng() % 11);
+                row[rng() % k] += 1;
+                const double sum = std::accumulate(row.begin(), row.end(), 0.0);
+                for (double& p : row) p /= sum;
+            }
+        }
+        ActiveQuerySelector s(w, k, [&](Size h, Size q) -> const Row& { return table[q][h]; });
+        auto label = [&](Size h) { return static_cast<int>(group[h]) - 100; };
+        auto value = [&](Size h) { return x[h]; };
+        auto loss = [&](Size a, Size h) { return losses[a][h]; };
+        auto cost = [&](Size q) { return fees[q]; };
+        Dist initial = normalized(Dist(w.begin(), w.end()));
+        auto mean = [&](const Dist& p) { return std::inner_product(p.begin(), p.end(), x.begin(), 0.0L); };
+        auto risk = [&](Size a, const Dist& p) {
+            return std::inner_product(p.begin(), p.end(), losses[a].begin(), 0.0L);
+        };
+        auto minimum = [&](const Dist& p) { return std::min({risk(0, p), risk(1, p), risk(2, p)}); };
+        const auto action = s.decide(actions, loss);
+        near(action.expected_loss, minimum(initial));
+        near(risk(actions[action.index], initial), minimum(initial));
+        near(s.mean(value), mean(initial));
+        for (Size q : queries) {
+            const auto answer = s.answer_probabilities(q);
+            check(answer.size() == k);
+            for (Size y = 0; y < k; ++y) {
+                Real p = 0;
+                for (Size h = 0; h < n; ++h) p += initial[h] * table[q][h][y];
+                near(answer[y], p);
+            }
+        }
+        // 評価を受けた先頭の質問だけ固定し、以後は回答別に全候補を調べる。
+        auto verify = [&](const auto& result, auto terminal, bool paid = false) {
+            check(result.best && result.turns == turns && result.evaluated == nq && !result.timed_out);
+            auto oracle = [&](auto&& self, const Dist& prior, std::vector<Size> left,
+                              Size pos, Size depth) -> Real {
+                const Size q = left[pos];
+                left.erase(left.begin() + static_cast<std::ptrdiff_t>(pos));
+                Real total = paid ? cost(q) : 0;
+                for (Size y = 0; y < k; ++y) {
+                    Dist next(prior);
+                    for (Size h = 0; h < n; ++h) next[h] *= table[q][h][y];
+                    const Real p = std::accumulate(next.begin(), next.end(), 0.0L);
+                    if (!p) continue;
+                    for (Real& v : next) v /= p;
+                    Real best = std::numeric_limits<Real>::infinity();
+                    if (depth == 1) best = terminal(next);
+                    else for (Size j = 0; j < left.size(); ++j)
+                        best = std::min(best, self(self, next, left, j, depth - 1));
+                    total += p * best;
+                }
+                return total;
+            };
+            Dist scores(nq);
+            for (Size i = 0; i < nq; ++i)
+                scores[i] = terminal(initial) - oracle(oracle, initial, queries, i, turns);
+            near(result.best->score, *std::max_element(scores.begin(), scores.end()));
+            near(result.best->score, scores[result.best->index]);
+            if (!paid) near(result.best->gain, result.best->score);
+        };
+        const auto info = s.select_plan(queries, turns);
+        verify(info, entropy);
+        // ラベルが一意なら、順番が逆でも仮説そのものと得られる情報は等しい。
+        auto unique = [n](Size h) { return n - h; };
+        const auto named = s.select_for_target_plan(queries, unique, turns);
+        near(named.best->gain, info.best->gain);
+        if (turns > 1) check(named.best->index == info.best->index);
+        verify(s.select_for_target_plan(queries, label, turns), [&](const Dist& p) {
+            Dist mass(3);
+            for (Size h = 0; h < n; ++h) mass[group[h]] += p[h];
+            return entropy(mass);
+        });
+        verify(s.select_for_squared_error_plan(queries, value, turns), [&](const Dist& p) {
+            Real v = 0, m = mean(p);
+            for (Size h = 0; h < n; ++h) v += p[h] * (x[h] - m) * (x[h] - m);
+            return v;
+        });
+        verify(s.select_for_decision_plan(queries, actions, loss, turns), minimum);
+        verify(s.select_for_decision_plan(queries, actions, loss, turns, cost), minimum, true);
+        // どの仮説でも劣る行動と同じ行動の重複を混ぜ、全列挙による最適値と比較する。
+        const std::array<Size, 6> more{3, 2, 0, 3, 1, 0};
+        auto extra = [&](Size a, Size h) { return a == 3 ? 100. : loss(a, h); };
+        verify(s.select_for_decision_plan(queries, more, extra, turns, cost), minimum, true);
+        // 改善の可能性がある行動が多数ある場合も、全行動を個別に調べた結果と照合する。
+        const Size a_count = 5 + Size(trial % 13);
+        const auto candidates = std::views::iota(Size{0}, a_count);
+        for (Size j = losses.size(); j < a_count; ++j) {
+            Row row(n);
+            for (Size h = 0; h < n; ++h) row[h] = static_cast<double>((h * 23 + j * 13 + h * j) % 27) - 9;
+            losses.push_back(std::move(row));
+        }
+        verify(s.select_for_decision_plan(queries, candidates, loss, turns, cost), [&](const Dist& p) {
+            Real best = risk(0, p);
+            for (Size j = 1; j < a_count; ++j) best = std::min(best, risk(j, p));
+            return best;
+        }, true);
+        for (Size h = 0; h < n; ++h) near(s.weights()[h], initial[h]);
+    }
+}
+
+void plan_examples() {
+    // 片方のビットだけでは排他的論理和は全く分からない。2問なら両方を調べられる。
+    const std::array qs{2, 0, 1};
+    auto bit = [](Size h, int q) { return (h >> q) & 1U; };
+    auto label = [](Size h) { return (h == 1 || h == 2) ? -2 : 5; };
+    const std::array actions{5, -2};
+    auto loss = [&](int a, Size h) { return a != label(h); };
+    ActiveQuerySelector s(4, 2, bit);
+    const auto d = s.decide(actions, loss);
+    check(d.index == 0 && s.most_likely_label(label) == -2);
+    near(d.expected_loss, 0.5);
+    near(s.select_for_decision(qs, actions, loss).best->gain, 0);
+    const auto two = s.select_for_decision_plan(qs, actions, loss, 2);
+    check(two.best->index == 1);
+    near(two.best->gain, 0.5);
+    near(s.select_for_target_plan(qs, label, 2).best->gain, 1);
+    near(s.select_plan(qs, 2).best->gain, 2);
+    near(s.select_for_squared_error_plan(qs, label, 2).best->gain, 12.25);
+    near(s.select_for_target_plan(qs, [](Size) { return 0; }, 2).best->gain, 0);
+    const auto all = s.select_plan(qs, 5);
+    check(all.turns == 3 && all.best->index == 0);
+    check(s.observe(0, 1) && s.observe(1, 0));
+    check(s.decide(actions, loss).index == 1 && s.most_likely_label(label) == -2);
+    near(s.mean(label), -2);
+    check(s.answer_probabilities(0) == Row({0, 1}));
+    Size calls = 0;
+    auto fee = [&](int q) { ++calls; return q == 2 ? 8.0 : 1.0 + q; };
+    const auto fixed = s.select_for_decision_plan(qs, actions, loss, 2, fee);
+    check(calls == qs.size() && fixed.best->index == 1);
+    near(fixed.best->score, -3);
+    std::ostringstream out;
+    out << d;
+    check(out.str() == "{index=0, expected_loss=0.5}");
+    s.reset(std::array{3., 0., 3., 4.});
+    check(s.most_likely_label([](Size h) { return h == 3 ? 1 : -6; }) == -6);
+    const auto empty = s.select_for_decision_plan(std::vector<int>{}, actions, loss, 2, {.time_limit_us=0});
+    check(!empty.best && !empty.timed_out && empty.turns == 0);
+    const auto expired = s.select_for_decision_plan(qs, actions, loss, 2, {.time_limit_us=0});
+    check(!expired.best && expired.timed_out && expired.turns == 0);
+    // 4通りの位置を特定。1問目で左右を判定し、左は費用1、右は費用2の質問を使う。
+    const std::array choices{0, 1, 2, 3};
+    auto miss = [](int a, Size h) { return Size(a) == h ? 0 : 100; };
+    auto price = [](int q) { return std::array{0, 1, 2}[Size(q)]; };
+    ActiveQuerySelector boxes(4, 2, [](Size h, int q) { return q == 0 ? h >= 2 : h == Size(q); });
+    auto r = boxes.select_for_decision_plan(qs, choices, miss, 2, price);
+    check(r.best->index == 1);
+    near(r.best->gain, 75);
+    near(r.best->score, 73.5);
+    // 同じ質問内容が別の位置にあれば独立な再測定を計画できる。
+    ActiveQuerySelector noisy(2, 2, [](Size h, int) { return h == 0 ? 0.25 : 0.75; });
+    const std::array repeat{1, 1};
+    near(noisy.select_plan(repeat, 2).best->gain, entropy({0.3125,0.1875,0.1875,0.3125}) - 2 * entropy({0.25,0.75}));
+    const auto one = noisy.select_plan(repeat, 1);
+    near(one.best->gain, noisy.select(repeat).best->gain);
+    near(noisy.answer_probabilities(1)[1], 0.5);
+    ActiveQuerySelector uninformative(std::array{1., 3., 7.}, 2, [](Size, int) { return 0.61; });
+    auto large = [](Size h) { return h ? 1e12 : -1e12; };
+    check(uninformative.select_for_squared_error_plan(qs, large, 2).best->gain == 0);
+    check(uninformative.most_likely_hypothesis() == 2);
+}
+
+// 期待値の桁落ち、ラベルの同点規則、コールバック回数を検査する。
+void posterior_precision() {
+    const std::array actions{0, 1, 2};
+    ActiveQuerySelector s(2, 2, [](Size h, int) { return h == 0; });
+    // 期待損失は順に0、-1、5e29。第3行動が持つ負の損失で他の2行動の差を消さない。
+    auto loss = [](int a, Size h) {
+        if (a == 2) return h ? 2e30 : -1e30;
+        return -static_cast<double>(a);
+    };
+    const auto best = s.decide(actions, loss);
+    check(best.index == 1 && best.expected_loss == -1);
+    s.reset(std::array{1., 1., 1.});
+    auto value = [](Size h) { return std::array{1e30, 3., -1e30}[h]; };
+    near(s.mean(value), 1);
+    near(s.decide(actions, [&](int, Size h) { return value(h); }).expected_loss, 1);
+
+    // 同率は最小ラベル。疎な添字でも各有効仮説のラベルを1回だけ取得する。
+    s.reset(std::array{1., 2., 0., 3.});
+    Size calls = 0;
+    check(!s.most_likely_label([&](Size h) { ++calls; return h == 3; }));
+    check(calls == 3 && s.most_likely_hypothesis() == 3);
+    check(s.most_likely_label([](Size h) { return h == 3 ? -7 : -6; }) == -7);
+    check(s.most_likely_label([](Size h) { return h == 3 ? INT_MIN : INT_MAX; }) == INT_MIN);
+    check(s.most_likely_label([](Size) { return 17; }) == 17);
+}
+
+// 追加しても情報が増えない質問、費用控除後の得点、確定後の費用を検査する。
+void plan_precision() {
+    // p と 1-p の両方で隣り合う値の差が残る位置を使う。
+    const double p = 0.625;
+    ActiveQuerySelector s(2, 2, [p](Size h, int q) {
+        return h && !q ? std::nextafter(p, 1.) : p;
+    });
+    auto x = [](Size h) { return h ? 1e100 : 0.; };
+    for (bool reverse : {false, true}) {
+        s.reset(reverse ? std::array{1., 0.13} : std::array{0.13, 1.});
+        const auto one = s.select_for_squared_error(std::array{0}, x);
+        const auto both = s.select_for_squared_error_plan(std::array{0, 1}, x, 2);
+        near(both.best->gain / one.best->gain, 1);
+    }
+    ActiveQuerySelector bits(4, 2, [](Size h, int q) { return (h >> q) & 1U; });
+    const double max = 1e9;
+    auto loss = [max](int a, Size h) { return static_cast<Size>(a) == h ? -max : max; };
+    const auto r = bits.select_for_decision_plan(std::array{0, 1}, std::array{0, 1, 2, 3}, loss,
+                                                 2, [max](int) { return 0.625 * max; });
+    near(r.best->score / max, 0.25);
+
+    // 極小確率の積が0になった枝でも、他の枝の情報利得と二乗誤差の改善を失わない。
+    std::array<int, 17> questions{};
+    questions.front() = 1;
+    ActiveQuerySelector rare(2, 2, [](Size h, int q) {
+        if (q == 1) return h ? 0.75 : 0.25;
+        return h ? 1e-320 : 2e-320;
+    });
+    near(rare.select_plan(questions, questions.size()).best->gain, 1 - entropy({0.25L, 0.75L}));
+    auto bit = [](Size h) { return h; };
+    near(rare.select_for_squared_error_plan(questions, bit, questions.size()).best->gain, 0.0625L);
+
+    // ほぼ確定した事前分布でも、稀な仮説だけ回答分布が異なる質問には情報がある。
+    constexpr double epsilon = 1e-30;
+    ActiveQuerySelector tiny(std::array{epsilon, 1.}, 2, [](Size h, int q) {
+        return h == 0 && q != 0 ? .75 : .25;
+    });
+    const std::array two{0, 1, 1};
+    const auto gain = tiny.select_plan(two, 2);
+    check(gain.best->index == 1);
+    near(gain.best->gain / epsilon, std::log2(3.L));
+    near(tiny.select_for_target_plan(two, bit, 2).best->gain / epsilon, std::log2(3.L));
+
+    // 疎な枝の先頭が元の仮説0とは限らない。確率列でも確定回答と同じ情報量になる。
+    ActiveQuerySelector reveal(std::array{1., epsilon}, 2, [](Size h, int) { return double(h); });
+    near(reveal.select_plan(two, 2).best->gain / epsilon, -std::log2(epsilon));
+
+    // 4ビットをすべて観測すると、提出可能な番号の個数だけ正解できる。行動数の端数も検査する。
+    bits.reset(std::vector<double>(16, 1));
+    auto wrong = [](Size a, Size h) { return a != h; };
+    for (Size n = 2; n <= 16; ++n) {
+        const auto ids = std::views::iota(Size{0}, n);
+        const auto r4 = bits.select_for_decision_plan(std::array{0, 1, 2, 3}, ids, wrong, 4);
+        near(r4.best->gain, static_cast<Real>(n - 1) / 16);
+    }
+
+    // 第1問で仮説が確定しても、指定した残り2問の最小費用を含める。
+    bits.reset(std::array{1., 1.});
+    auto miss = [](int a, Size h) { return static_cast<Size>(a) == h ? 0 : 100; };
+    auto cost = [](int q) { return std::array{1., 4., -3., 7., 5.}[Size(q)]; };
+    const auto optimal = bits.select_for_decision_plan(std::array{3, 2, 1, 4, 0}, std::array{0, 1}, miss, 3, cost);
+    check(optimal.best->index == 1);
+    near(optimal.best->gain, 50);
+    near(optimal.best->score, 48);
+
+    // 費用だけで決まるときも同点は元の候補順。最安の質問を先に使う必要はない。
+    const std::array qs{4, 1, 3, 2, 0, 1};
+    const auto fixed = bits.select_for_decision_plan(qs, std::array{1}, miss, 3, cost);
+    check(fixed.best->index == 1 && fixed.best->gain == 0 && fixed.best->score == -2);
+}
+
+void screened_plans() {
+    std::mt19937 rng(101);
+    const std::array queries{5, 4, 0, 1, 2, 3};
+    ActiveQuerySelector s(16, 2, [](Size h, int q) { return (h >> q) & 1U; });
+    auto r = s.select_screened_plan(queries, 12, 3, 2, rng);
+    check(r.turns == 2 && r.screened == 6 && r.evaluated == 3 && !r.approximate());
+    check(r.best->index >= 2);
+    near(r.best->gain, 2);
+    std::ostringstream out;
+    out << r;
+    check(out.str().find("turns=2, screened=6") != std::string::npos);
+    r = s.select_screened_plan(queries, 6, 1, 2, rng);
+    check(r.evaluated == 2 && r.turns == 2);
+    r = s.select_screened_plan(queries, 16, 2, 2, rng);
+    check(r.screened == 6 && r.evaluated == 2 && r.best->index == 2);
+    r = s.select_screened_plan(queries, 16, 6, 2, rng);
+    check(!r.screened && r.evaluated == 6 && r.best->index == 2);
+    r = s.select_screened_plan(queries, 6, 3, 1, rng);
+    check(r.turns == 1 && r.screened == 6 && r.evaluated == 3);
+    r = s.select_screened_plan(queries, 6, 2, 2, rng, {.time_limit_us=0});
+    check(r.timed_out && !r.best && !r.turns && !r.approximate());
+
+    // 全仮説で1問の評価を完了後、先読みの前計算で期限に達した場合は精査済みの値を使う。
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+    Size visits = 0;
+    ActiveQuerySelector delayed(16, 2, [&](Size h, int q) {
+        if (++visits == 16 * queries.size() + 1) std::this_thread::sleep_until(end);
+        return (h >> q) & 1U;
+    });
+    const auto timed = delayed.select_screened_plan(queries, 16, 3, 2, rng, {.deadline=end});
+    check(timed.timed_out && timed.turns == 1 && !timed.approximate());
+    check(timed.evaluated == queries.size() && timed.best->index == 2);
+    near(timed.best->gain, 1);
+}
+
 }
 
 int main() {
@@ -2092,6 +2904,11 @@ int main() {
     active_query_test::random_models();
     active_query_test::selection_stages();
     active_query_test::finite_horizon();
+    active_query_test::plan_examples();
+    active_query_test::plan_oracles();
+    active_query_test::screened_plans();
+    active_query_test::posterior_precision();
+    active_query_test::plan_precision();
     active_query_test::numerical_edges();
     active_query_test::scale_and_order();
     active_query_test::evidence_precision();
