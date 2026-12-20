@@ -1,10 +1,10 @@
 # BoxOptimizer ステップバイステップガイド
 
-対象：`box_optimizer_v06.hpp`。C++20 / GCC 13.3で動作確認した、外部Markdownリーダー向けの学習用ガイドです。
+このガイドでは `box_optimizer_v06.hpp` を使い、C++20で目的関数を実装して、探索結果を読み取るまでを学びます。
 
 必要な数学は、高校で扱う関数・二次関数・微分・確率を出発点にします。複数変数の微分や行列が必要になった箇所では、その意味から説明します。前半は使い方に集中し、内部アルゴリズムは最後の付録で扱います。
 
-このガイドの目的は、「目的関数をどう書き、何をライブラリへ渡し、返された結果をどう使うか」を順番に理解することです。関数の式から答えが分かる小さな例も、動作を確かめやすい教材として使います。
+初めて動かすときはStep 01から順に、利用者が書く関数をまとめて確認したいときは**第30章**から読めます。関数の式から答えが分かる小さな例も、動作を確かめやすい教材として使います。
 
 ## 1. 何を解くライブラリか
 
@@ -109,9 +109,10 @@ BoxOptimizerの勾配経路は投影を組み合わせたL-BFGS型ですが、Sc
 | 16〜18 | ターンごとの再計算、箱の変更、全固定・空の問題 |
 | 19〜23 | 最大化、整数化、代理目的、制約の変数変換、固定シナリオ |
 | 24〜25 | 部分問題の評価削減、外側の締切を共有する複数実行 |
+| 第30章 | 利用者が書く関数を、目的・呼ばれ方・実装例・注意点から調べる |
 | 付録 | APIの一覧、実装の全体像と各アルゴリズムの詳細 |
 
-各段階に**完全な1本のプログラム**を載せます。前のコードを貼り合わせる必要はありません。変更点は本文で示しますが、コードはその段階のものだけでコンパイルできます。
+Step 01〜25では、各段階に**完全な1本のプログラム**を載せます。前のコードを貼り合わせる必要はありません。変更点は本文で示しますが、コードはその段階のものだけでコンパイルできます。
 
 ### 3.2 ヘッダとコードを同じフォルダへ置く
 
@@ -1596,6 +1597,720 @@ Explore自体にも停滞後の探索継続があるため、外側の複数実�
 
 目的関数の1回が重いなら、ライブラリ内部の小さな処理より、Step 24のような目的関数側の整理が効く場合があります。どの手法が良いかは、実際に使う問題群と同じ時間制限で、複数のseed・初期解を使って比較します。
 
+## 30. 利用者が実装する関数の書き方
+
+BoxOptimizerを自分の問題に使うときは、まず「設定値を一組渡されたら、その良し悪しをどう計算するか」を考えます。例えば、花壇に3 Lの水を与えたいとします。「今日は5 Lにします」と提案されたら、目標から2 Lずれていると分かります。このずれから「どれくらい困るか」を表す点数を計算して返します。
+
+**ソルバーに渡す関数は、1回の探索につき1つです。** この関数を**目的関数**、返した点数を**目的値**と呼びます。ソルバーは候補を選ぶたびに目的関数を呼び、目的値が最も小さかった候補を記録します。
+
+### 30.1 自分の問題ではどの関数を書くか
+
+最初は30.2の `objective(x)` で試せます。`x` は候補の設定値を並べた配列です。設定値を少し動かしたときの目的値の傾きも計算できるなら、30.3の `objective(x, gradient)` を使えます。`gradient` は傾きを書き込む配列です。どちらも関数名は自由です。
+
+| やりたいこと | 自分が書く関数 | 読む節 |
+|---|---|---|
+| 候補ごとに悪さを計算する | `objective(x)` | 30.2 |
+| 悪さと、変数ごとの傾きも計算する | `objective(x, gradient)` | 30.3 |
+| 全ての設定が固定された場合や、変数が0個の場合を扱う | `objective`、`constant` | 30.4 |
+| 得点が大きいほど良い問題を解く | `score` と、得点の符号を変える `objective` | 30.5 |
+| 実数の候補を整数へ丸めて採点する | `decode`、`actual_cost`、`objective` | 30.6 |
+| 探索用の評価と本来の採点が異なる | `surrogate` と、本来の最良出力を記録する処理 | 30.7 |
+| 合計が決まった量を複数の場所へ配る | 配分を作る `decode` と `objective` | 30.8 |
+| 複数の状況で同じ設定を試す | 状況ごとの値をまとめる `objective` | 30.9 |
+| 全体のうち一部の変数だけを動かす | 照合用の `full_cost` と探索用の `partial_cost` | 30.10 |
+| 値や呼び出し方が想定と違う | 探索前に行う確認と、結果の読み分け | 30.11 |
+
+`solver` は候補を探す `BoxOptimizer` のオブジェクト、`budget` は使える計算量です。`solver.solve(objective, budget)` と書くと、ソルバーが直接呼ぶのは第1引数の `objective` です。例えば、整数に丸める `decode` を定義した場合は、自分で `objective` の中から呼びます。`solver.solve(surrogate, budget)` と書いた場合は、`surrogate` 自身がその探索の目的関数になります。
+
+`solve` は新しい探索を始め、`resume` は同じ問題の探索を続けます。1回で結果を受け取れば十分なときは、オブジェクトの作成から探索までをまとめて行う `box_optimize` が使えます。戻り値を `result` とすると、`result.has_value()` で評価済みの候補があるかを確認できます。あれば `result.x` がそれまでの最良の設定値、`result.cost` がそのときの目的値です。
+
+**この章のコードの読み方**
+
+各節の問題は独立しています。保存名のあるコードはどれも、それ1本と `box_optimizer_v06.hpp` で動きます。入力ファイルは不要です。例えば最初の例は、ヘッダと同じフォルダで次のように実行できます。
+
+```sh
+g++ -std=c++20 -O2 func01_value.cpp -o func01
+./func01
+```
+
+例に出てくる `BoxProblem` の `bounds` には、設定値ごとに `{下限, 上限}` を並べます。`BoxBudget` は探索に使える計算量を指定する型です。`BoxBudget{-1, 200, {}}` は順に「時間制限を使わない」「最大200回評価する」「目的値による早期終了を指定しない」を表します。例ごとに回数を変えています。
+
+### 30.2 `objective(x)` で候補を1つずつ採点する
+
+**目的と問題設定**
+
+水やり装置が出す水の量を、0〜10 Lの実数で決めます。目標は3 Lです。多すぎても少なすぎても同じだけ困るので、目標との差を二乗します。例えば2 Lと4 Lはどちらも1点、3 Lなら0点です。ここでの点数は小さいほど良い「悪さ」です。
+
+設定値を並べた配列を `x` とします。今回は水量だけなので、`x[0]` がそのままリットル単位の水量です。自分で試す候補を選ぶ必要はありません。渡された水量を使って、次の値を返せば十分です。
+
+$$f(x)=(x_ {0}-3)^2$$
+
+**実装と呼び出し**
+
+最初に2回だけ評価して、続きの探索であと1回評価します。どの水量が渡されるかを見るため、ここでは目的関数の中で候補と目的値を表示します。
+
+保存名：`func01_value.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+double objective(span<const double> x) {
+    const double error = x[0] - 3.0;
+    const double cost = error * error;
+    cout << "try " << x[0] << " -> " << cost << '\n';
+    return cost;
+}
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 10.0}};
+    BoxOptimizer solver(problem);
+
+    // 初期値を省略すると、上下限の中央から調べる。
+    auto first = solver.solve(objective, BoxBudget{-1, 2, {}});
+    if (first.has_value()) cout << "first best = " << first.x[0] << '\n';
+
+    // 同じ採点方法を使い、もう1回だけ評価する。
+    auto next = solver.resume(objective, BoxBudget{-1, 1, {}});
+    if (!next.has_value()) return 0;
+    cout << "next best = " << next.x[0] << '\n';
+    cout << "evaluations = " << next.evaluations << '\n';
+    cout << "total_evaluations = " << next.total_evaluations << '\n';
+}
+```
+
+`span<const double>` は、ソルバーが用意した配列をその場で読むための型です。`solve` には `objective` と書いて、関数そのものを渡します。`objective(x)` と書くのは、候補 `x` を実際に採点するときです。
+
+**ソルバー内での使われ方**
+
+この設定での実行結果です。
+
+```text
+try 5 -> 4
+try 7.5 -> 20.25
+first best = 5
+try 2.5 -> 0.25
+next best = 2.5
+evaluations = 1
+total_evaluations = 3
+```
+
+| 呼び出し | 何を試したか | 返した値 | その時点で最良の水量 |
+|---|---|---:|---:|
+| `solve` の1回目 | 区間の中央の5 L | 4 | 5 L |
+| `solve` の2回目 | 5 Lから2.5 L増やして7.5 L | 20.25 | 5 L |
+| `resume` の1回目 | 5 Lから反対側へ2.5 L動かして2.5 L | 0.25 | 2.5 L |
+
+一引数形式で既定の手法を使うと、最初は変数を1つ選び、片側に動かして悪化したら反対側を調べます。最初の幅は範囲の4分の1で、この例では2.5 Lです。7.5 Lでは悪化したので、元の5 Lを基準に反対側を試しました。`resume` には、この「次にどちらを試すか」という状態も引き継がれます。最後の `evaluations = 1` は今回追加した1回、`total_evaluations = 3` は初回の `solve` からの累計です。
+
+ここで大切なのは、**直前に採点した候補が、次の探索の基準になるとは限らない**ことです。今回の `x` だけから採点できるようにすると、どの順番で呼ばれても正しい値を返せます。
+
+評価部分の流れを一引数形式に絞ると、次のようになります。これは説明用の擬似コードです。ここでの最良点は、これまでに採点した中で最も良かった候補です。候補の生成や停止判定の細部は省いています。
+
+```text
+solve の開始時に、最良値を正の無限大にし、初期点を最初の候補にする
+resume では、前回の最良値と探索状態を引き継ぐ
+
+評価できる間、次の処理を繰り返す
+    未評価の候補がなければ、探索状態から候補を作る
+    x を利用者が指定した単位と添字順で用意する
+    cost = objective(x)                   // 利用者の関数を1回呼ぶ
+    今回の評価回数と累計評価回数を1ずつ増やす
+    もし cost < 最良値 なら
+        最良値 = cost
+        最良点 = x の全要素のコピー
+    この候補と cost を使って、次の探索に必要な状態を更新する
+
+それまでの最良点と最良値を result.x と result.cost に入れて返す
+```
+
+**設計するときの確認点**
+
+- まず、狙いどおりの候補と、少し外れた候補を手計算します。この例で `return error;` とすると、0 Lの値が −3、3 Lの値が0になり、2つを比べると0 Lが選ばれてしまいます。差を二乗する理由を確認できます。
+- 同じ候補と同じ条件には、毎回同じ有限の値を返します。候補ごとの値を返せば、最良値との比較はソルバーが行います。目的値が同じ場合、結果には先に記録した候補が残ります。
+- `x` の中身は次の評価に使い回されます。後から参照する場合は、必要な値を自分の配列へコピーします。例の表示処理も評価時間に含まれるので、動作を確認したら外せます。
+
+### 30.3 `objective(x, gradient)` で目的値と傾きを一緒に渡す
+
+**目的と問題設定**
+
+花壇AとBにそれぞれ0〜10 Lの水を与えます。Aは2 L、Bは7 Lが目標です。さらに、2つの合計も9 Lに近づけたいとします。合計が9 Lから外れることは許し、そのずれにも点数を付けます。合計を必ず守る問題は30.8で扱います。
+
+`x[0]` をAの水量、`x[1]` をBの水量とします。A、B、合計のずれを順に $a,b,c$ と置きます。合計のずれの二乗には、個別のずれの二乗の半分の重みを付けます。
+
+$$a=x_ {0}-2,\qquad b=x_ {1}-7,\qquad c=x_ {0}+x_ {1}-9$$
+
+$$f(x)=a^2+b^2+\frac{1}{2}c^2$$
+
+**傾きをどう考えるか**
+
+Aの水量だけを少し増やすと、Aのずれ $a$ と合計のずれ $c$ が同じだけ増え、Bのずれ $b$ は変わりません。二乗の傾きは元の値の2倍なので、Aについては $2a$ と $c$ を足します。合計の項では係数 $1/2$ と微分で現れる2が打ち消し合います。Bも同様です。
+
+$$g_ {0}=2a+c,\qquad g_ {1}=2b+c$$
+
+このように、ほかの設定を固定して一つずつ求めた傾きを、`x` と同じ順で並べたものが**勾配**です。Aに4 L、Bに6 Lなら、ずれは順に2、−1、1です。目的値は5.5で、勾配は5、−1です。今の点の近くでは、Aを少し減らすか、Bを少し増やすと目的値が下がります。
+
+**実装と呼び出し**
+
+`span<double> gradient` は、ソルバーが用意する書き込み先です。`span<const double> x` は候補を読むための配列で、こちらは書き換えません。`gradient` が空のときは目的値だけを返し、空でなければ全成分を代入してから同じ目的値を返します。次の例は、探索の前に自分で関数を呼び、手計算した値を確認します。
+
+保存名：`func02_gradient.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+double objective(span<const double> x, span<double> gradient) {
+    const double a = x[0] - 2.0;
+    const double b = x[1] - 7.0;
+    const double c = x[0] + x[1] - 9.0;
+
+    if (!gradient.empty()) {
+        gradient[0] = 2.0 * a + c;
+        gradient[1] = 2.0 * b + c;
+    }
+    return a * a + b * b + 0.5 * c * c;
+}
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 10.0}, {0.0, 10.0}};
+    vector<double> initial = {4.0, 6.0};
+
+    // 同じ候補で、勾配の有無によらず目的値が一致するか確かめる。
+    vector<double> g(2);
+    const double value = objective(initial, g);
+    cout << value << ' ' << g[0] << ' ' << g[1] << '\n';
+    cout << "value_only = " << objective(initial, {}) << '\n';
+
+    // 同じ関数を、勾配を使う手法と使わない手法で試す。
+    for (auto method : {BoxParam::Method::Auto, BoxParam::Method::Coordinate}) {
+        BoxParam param;
+        param.method = method;
+        BoxOptimizer solver(problem, param);
+        auto result = solver.solve(objective, BoxBudget{-1, 1, {}}, initial);
+        cout << result.evaluations << ' ' << result.gradient_evaluations << '\n';
+    }
+}
+```
+
+実行すると、最初の2行は `5.5 5 -1` と `value_only = 5.5` です。続く2行には、目的関数を呼んだ回数と、そのうち勾配を求めた回数を出しています。既定の自動選択 `Auto` では `1 1`、1変数ずつ動かす `Coordinate` では `1 0` になります。どちらも同じ初期点を1回だけ評価した結果です。冒頭で自分が直接呼んだ2回は、ソルバーの評価回数には含まれません。
+
+**ソルバー内での使われ方**
+
+上下限が異なり、水量を動かせる変数を自由変数と呼びます。自由変数がある場合は、関数の引数と、探索手法を決める `BoxParam::method` の組み合わせで、次のように決まります。
+
+| 指定した手法 | 一引数形式を渡した場合 | 二引数形式を渡した場合 |
+|---|---|---|
+| `Auto`（既定） | `objective(x)` で始め、最初は1変数ずつ動かす | `objective(x, gradient)` で毎回勾配を求める |
+| `Coordinate`（座標探索） | `objective(x)` | `objective(x, {})` |
+| `DiagonalCma`（複数の候補から次に試す範囲を調整） | `objective(x)` | `objective(x, {})` |
+| `SpectralGradient`（勾配を使って移動幅を調整） | この組み合わせは使用できない | `objective(x, gradient)` で毎回勾配を求める |
+
+`{}` は長さ0の書き込み先です。二引数形式で値だけを求めるときも、ソルバーは二引数で呼びます。一つの関数オブジェクトをどちらの形式でも呼べる場合は、二引数形式が優先されます。
+
+この違いを、ソルバーが候補を1つ採点する箇所に絞ってみます。次は呼び出し方を示す擬似コードです。`x.size()` は固定変数も数えた設定値の個数です。
+
+```text
+二引数で呼べる関数なら
+    勾配を使う手法で、自由変数があるとき
+        gradient は長さ x.size() の書き込み先
+        cost = objective(x, gradient)
+        勾配の要求回数を1増やす
+        自由変数の勾配を取り出し、ソルバー内部の単位に換算する
+    それ以外のとき
+        cost = objective(x, {})
+一引数形式にのみ対応する関数なら
+    cost = objective(x)
+どの経路でも、目的関数の評価回数を1増やす
+```
+
+勾配を使う場合、ソルバーはその傾きから目的値を下げる方向を決め、実際に別の候補を採点します。進みすぎて距離を短くして試し直すときも、候補ごとに目的値と勾配を同時に求めます。勾配専用の関数を別に登録する手順はありません。
+
+**書き込みで間違えやすい点**
+
+- `gradient` が空なら、添字でアクセスしません。非空なら `x.size()` と同じ長さで、固定変数も含みます。各成分は有限の値にします。全成分を毎回代入します。固定成分には0を入れて構いません。
+- 複数の項を `+=` で足すなら、非空のときにまず `fill(gradient.begin(), gradient.end(), 0.0);` で初期化します。前の候補の値が残っていることがあります。
+- ここでは1 Lあたりの傾きを書きます。ソルバーは各変数の範囲を内部で0〜1に変換し、自由変数の傾きには各変数の幅（上限から下限を引いた値）を掛けます。自分でさらに10倍すると二重に掛かります。
+- 勾配が正しいか不安なら、`objective(x, {})` に少しずつ違う水量を渡してみます。例えばBを6 Lに固定し、Aを3.99 Lと4.01 Lで比べると、目的値は5.45015と5.55015です。その差を0.02で割ると、手計算した傾きの5になります。Step 12に両側の値で検算するプログラムがあります。
+- 一引数形式から傾きを自動計算する機能はありません。丸めなどで傾きを決めにくいときは、一引数形式で始められます。
+
+### 30.4 `constant(x)` で変数が0個の場合を扱う
+
+**目的と問題設定**
+
+1台の装置から、花壇ごとに水量を指定して水を送ります。装置には1日7円の固定費がかかり、送った水1 Lにつきさらに1円かかります。花壇の数や評価回数の上限を変えて、次の3通りで費用を計算します。
+
+| 状況 | ソルバーに渡す範囲 | 関数が受け取るもの |
+|---|---|---|
+| 2か所の花壇への水量が2 Lと7 Lに固定されている | 下限と上限をそれぞれ同じ値にする | `x` に2と7が入り、`gradient` は空 |
+| 水を送る先がない | 空の `BoxProblem` | `x` は空。固定費7円だけを返す |
+| 水を送る先がなく、評価予算も0回 | 空の `BoxProblem` | 目的関数は呼ばれない |
+
+変数が0個のときに使う `constant` は、どの候補でも同じ値を返す一引数の目的関数です。ここでは候補が空配列の1通りだけなので、固定費を返せば十分です。
+
+この節では `auto constant = [](span<const double> x) { ... };` のように、`main` の中に小さな関数を書きます。これをC++のラムダと呼びます。先頭の `[]` は外側の変数を取り込まないという指定です。`assert` は、想定した引数で呼ばれたかを確かめるために入れています。
+
+保存名：`func03_empty.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+int main() {
+    BoxProblem fixed;
+    fixed.bounds = {{2.0, 2.0}, {7.0, 7.0}};
+    auto objective = [](span<const double> x, span<double> gradient) {
+        // この例では両方の花壇の水量が固定されている。
+        assert(x.size() == 2 && gradient.empty());
+        return 7.0 + x[0] + x[1];
+    };
+
+    BoxProblem empty;
+    auto constant = [](span<const double> x) {
+        assert(x.empty());
+        return 7.0;
+    };
+
+    BoxBudget budget{-1, 5, {}};
+    auto a = box_optimize(fixed, objective, budget);
+    auto b = box_optimize(empty, constant, budget);
+    auto c = box_optimize(empty, constant, BoxBudget{-1, 0, {}});
+
+    cout << a.x.size() << ' ' << a.cost << ' ' << a.evaluations << '\n';
+    cout << b.x.size() << ' ' << b.cost << ' ' << b.evaluations << '\n';
+    cout << b.has_value() << ' ' << c.has_value() << '\n';
+}
+```
+
+**使われ方と注意点**
+
+最初の2ケースは動かせる変数がないので、予算があればソルバーは1回だけ評価します。上限が5回でも、同じ条件を繰り返し採点する必要はありません。結果は `2 16 1` と `0 7 1` です。左から、設定値の個数、費用、評価回数です。
+
+最後の行は `1 0` です。`b.x` と `c.x` はどちらも空ですが、`b` には評価済みの7円という答えがあり、`c` は未評価です。**解の有無は `has_value()` で確認します。** 変数が0個になり得る関数では、`x[0]` を無条件に読まないようにします。
+
+### 30.5 `score(x)` で大きいほど良い得点を計算する
+
+**目的と問題設定**
+
+水やり装置で0〜10 Lの水を出せます。今回は採点ルールが決まっていて、3 Lで満点の100点、水量が3 Lから外れると、差の二乗だけ減点されます。99.9点以上なら探索を終えて構いません。
+
+**関数を分ける理由**
+
+まず、問題文の採点ルールをそのまま `score` に書きます。次に、ソルバーへ渡す `objective` で符号を反転します。例えば、水量2 Lは99点、3 Lは100点です。目的値に直すと −99 と −100 になり、小さい方を選ぶと3 Lが残ります。
+
+保存名：`func04_score.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+double score(span<const double> x) {
+    const double error = x[0] - 3.0;
+    return 100.0 - error * error;
+}
+
+double objective(span<const double> x) {
+    return -score(x);
+}
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 10.0}};
+
+    BoxBudget budget{-1, 500, {}};
+    budget.target_cost = -99.9;
+    auto result = box_optimize(problem, objective, budget);
+    if (!result.has_value()) return 0;
+
+    cout << "score = " << score(result.x) << '\n';
+    cout << "cost = " << result.cost << '\n';
+}
+```
+
+**ソルバー内での使われ方と注意点**
+
+`box_optimize` は1回の探索をまとめて行う関数です。ソルバーは `objective` の戻り値だけで最良点を更新します。`score` はその内側で自分が呼ぶ補助関数です。最後に元の得点を表示するときは、`score(result.x)` と `-result.cost` が一致します。
+
+`target_cost` は「目的値がこの値以下になったら止める」という指定です。得点99.9以上を目指すなら −99.9 を設定します。正の99.9を設定すると、最初の水量5 Lですでに目的値は −96 なので、96点のまま停止します。二引数形式で書くなら、得点の傾きも全て符号を反転します。
+
+### 30.6 `decode(x)` と `actual_cost(output)` で整数の出力を採点する
+
+**目的と問題設定**
+
+花壇AとBの水量を、それぞれ0〜10 Lの**整数**で装置に設定します。目標はAが2 L、Bが7 Lです。装置へ渡した整数と目標との差を二乗し、2つを足した値を小さくします。
+
+ソルバーが試すのは実数です。例えば `x = {2.4, 6.6}` のとき、装置には2 Lと7 Lを設定できます。採点したいのはこの2つの整数です。そこで、1回の評価を次の3つの仕事に分けます。
+
+| 関数 | 誰がいつ呼ぶか | この候補での戻り値 |
+|---|---|---|
+| `decode(x)` | `objective` の中と、最終出力を作るとき | 整数の組 `{2, 7}` |
+| `actual_cost(output)` | `objective` が変換後の整数を渡して呼ぶ | 二乗誤差の和である0 |
+| `objective(x)` | ソルバーが候補を評価するとき | 装置での実際の悪さである0 |
+
+保存名：`func05_integer.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+// 実数の水量を、装置が受け付ける整数2個にする。
+array<int, 2> decode(span<const double> x) {
+    return {static_cast<int>(lround(x[0])),
+            static_cast<int>(lround(x[1]))};
+}
+
+// 装置に設定する整数だけを使って採点する。
+double actual_cost(const array<int, 2>& output) {
+    const double a = output[0] - 2.0;
+    const double b = output[1] - 7.0;
+    return a * a + b * b;
+}
+
+double objective(span<const double> x) {
+    return actual_cost(decode(x));
+}
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 10.0}, {0.0, 10.0}};
+    vector<double> initial = {2.4, 6.6};
+    BoxBudget budget{-1, 500, 0.0};
+
+    auto result = box_optimize(problem, objective, budget, initial);
+    if (!result.has_value()) return 0;
+    auto output = decode(result.x);
+    cout << output[0] << ' ' << output[1] << '\n';
+    cout << "cost = " << result.cost << '\n';
+    cout << "recomputed = " << actual_cost(output) << '\n';
+}
+```
+
+**`decode` を設計するとき**
+
+`array<int, 2>` は整数を2個持つ配列です。今回は `lround` で最も近い整数へ丸めます。例えば2.5は3です。実数の範囲が0〜10なので、丸めた後もその範囲に収まります。評価時と出力時で同じ関数を使うと、評価時は四捨五入、出力時は切り捨て、という食い違いを防げます。
+
+**`actual_cost` を設計するとき**
+
+この関数には装置に設定する整数だけを渡します。引数を整数の配列に決めておけば、丸める前の2.4や6.6をうっかり採点することがありません。例えば出力が `{3, 7}` なら、Aだけ1 Lずれるため1を返します。探索の前に、この関数だけを手元の整数で試せます。
+
+**`objective` と結果を結び付けるとき**
+
+`BoxBudget{-1, 500, 0.0}` の最後の0は、目的値が0以下なら探索を終えるという指定です。この例では初期点を丸めると目標に一致し、目標値0に1回で到達します。`result.x` に残るのは実数の `{2.4, 6.6}` です。表示する整数は `decode(result.x)` から取り出します。出力を採点し直した `recomputed` と `cost` はどちらも0です。
+
+丸めると少し水量を変えても点数が同じ区間ができ、整数が変わる境目で点数が急に変化します。この例では傾きを使わず、一引数形式を選んでいます。
+
+### 30.7 `surrogate(x)` で探索しながら、本当に良い出力を残す
+
+**目的と問題設定**
+
+ポンプで花壇に水を送り、2 Lに近づけます。水量は0〜8 Lの整数で、0 Lならポンプを止めます。水量と目標との差の二乗を悪さとし、ポンプを動かしたら電力消費の分としてさらに5点を加えます。5点は水量によらず、動かしたときに一度だけかかります。
+
+例えば、2 Lならずれは0ですが、ポンプを動かすため5点です。0 Lならずれの二乗が4点で、ポンプは動きません。**本来の採点では、0 Lの方が良い**と分かります。
+
+この例では、探索に使う式と本来の採点が食い違う場面を確かめます。探索では水量を実数のまま使い、起動時の5点を省いて、2 Lからのずれの二乗だけを返します。このように、本来の採点の代わりに探索で使う式を**代理目的**と呼びます。
+
+**どの値を返し、どの値を保存するか**
+
+`decode` は実数を整数の水量に丸めます。`actual_cost` はその整数から起動分も含めた悪さを計算します。ソルバーへ渡す `surrogate` は、呼ばれるたびにこの2つの関数で実際の出力を確かめ、これまでで一番良ければ出力を保存します。`return` するのは探索用の値です。
+
+保存名：`func06_surrogate.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+int decode(span<const double> x) {
+    return static_cast<int>(lround(x[0]));
+}
+
+double actual_cost(int liters) {
+    const double error = liters - 2.0;
+    const double startup = liters > 0 ? 5.0 : 0.0;
+    return error * error + startup;
+}
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 8.0}};
+    vector<double> initial = {2.0};
+
+    // 評価できなかった場合にも使えるよう、初期出力を保存しておく。
+    int best_output = decode(initial);
+    double best_actual = actual_cost(best_output);
+
+    auto surrogate = [&](span<const double> x) {
+        const int output = decode(x);
+        const double actual = actual_cost(output);
+        if (actual < best_actual) {
+            best_output = output;
+            best_actual = actual;
+        }
+
+        // ソルバーには、実数のまま計算した探索用の値を返す。
+        const double error = x[0] - 2.0;
+        return error * error;
+    };
+
+    auto result = box_optimize(problem, surrogate, BoxBudget{-1, 3, {}}, initial);
+    if (result.has_value()) {
+        cout << "proxy_best = " << result.x[0] << '\n';
+        cout << "proxy_cost = " << result.cost << '\n';
+    }
+    cout << "best_output = " << best_output << '\n';
+    cout << "best_actual = " << best_actual << '\n';
+}
+```
+
+`auto surrogate = [&](...) { ... };` は `main` の中で定義した関数です。`[&]` は、関数の外にある `best_output` と `best_actual` を参照し、その場で更新するために使っています。これらの変数は `main` の中にあり、探索が終わった後にも値が残ります。
+
+**実際の3回の評価を追う**
+
+初期点は2 Lです。最初の探索幅は8 Lの4分の1である2 Lなので、まず4 Lを試し、探索用の値が悪化すると反対側の0 Lを試します。
+
+| 候補 | `surrogate` が返す値 | `actual_cost` の値 | ソルバーが記録した最良点 | 自分が保存した `best_output` |
+|---|---:|---:|---:|---:|
+| 2 L | 0 | 5 | 2 L | 2 L |
+| 4 L | 4 | 9 | 2 L | 2 L |
+| 0 L | 4 | 4 | 2 L | 0 L |
+
+最後の0 Lは、ソルバーの基準では最良点を更新しません。それでも `surrogate` は呼ばれているため、こちらで保存できます。装置に設定するのは `best_output` の0 Lで、実際の悪さは4点です。
+
+**設計上の注意**
+
+本来の採点をそのまま使えるなら、まず `actual_cost(decode(x))` を返す方法を試せます。代理目的を使う場合、`result.cost` と `budget.target_cost` はどちらも代理目的の尺度です。この例で停止の目標値として `target_cost = 0.0` を指定すると初回で止まり、0 Lを試す機会がなくなります。
+
+保存した最良値を次の戻り値に混ぜると、同じ水量でも呼び出し順により点数が変わります。記録だけを更新し、返す値は今回の候補と固定した条件から計算します。評価のたびに本来の採点も行うので、その計算時間も見積もってください。
+
+### 30.8 `decode(x)` で合計を守る配分を作る
+
+**目的と問題設定**
+
+10 Lの水を花壇A、B、Cの3か所へ残さず配ります。水量は小数でもよく、どこにも負の量は配れません。希望は順に2 L、3 L、5 Lです。希望とのずれには点数を付けますが、合計10 Lは必ず守ります。
+
+**探索する変数をどう決めるか**
+
+3つの水量にそれぞれ0〜10 Lの範囲を指定しただけでは、例えば8 Lずつの合計24 Lも範囲内です。そこで、ソルバーには0〜1の割合を2つだけ選んでもらいます。
+
+1. `x[0]` は、最初の10 LのうちAに回す割合です。
+2. `x[1]` は、Aへ配った後に**残った水**のうちBに回す割合です。
+3. Cには、AとBに配った後の残りを全て渡します。
+
+例えば `x = {0.2, 0.375}` なら、Aには10 Lの20%で2 Lを渡します。残った8 Lの37.5%がBの3 Lで、最後の5 LがCに渡ります。
+
+保存名：`func07_allocation.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+array<double, 3> decode(span<const double> x) {
+    const double a = 10.0 * x[0];
+    const double rest = 10.0 - a;
+    const double b = rest * x[1];
+    return {a, b, rest - b};
+}
+
+double objective(span<const double> x) {
+    const auto water = decode(x);
+    const double a = water[0] - 2.0;
+    const double b = water[1] - 3.0;
+    const double c = water[2] - 5.0;
+    return a * a + b * b + c * c;
+}
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 1.0}, {0.0, 1.0}};
+    auto result = box_optimize(problem, objective, BoxBudget{-1, 5000, 1e-10});
+    if (!result.has_value()) return 0;
+
+    auto water = decode(result.x);
+    cout << water[0] << ' ' << water[1] << ' ' << water[2] << '\n';
+    cout << "sum = " << water[0] + water[1] + water[2] << '\n';
+    cout << "cost = " << result.cost << '\n';
+}
+```
+
+**ソルバー内での使われ方と注意点**
+
+ソルバーが試す `x` と返す `result.x` は、どちらも割合2個です。`objective` が評価するたびに `decode` が3か所の水量を作ります。最後にも同じ変換を行います。`result.x[2]` は存在しないので、Cの水量を読むのは `water[2]` です。
+
+予算に指定した `1e-10` は、希望とのずれの二乗和が $10^{-10}$ 以下なら止めるための値です。合計を10 Lに保つ役割は `decode` が担います。
+
+Aが全ての水を使う `x[0] = 1` も試してみましょう。残りが0 Lなので、`x[1]` がいくつでもBとCは0 Lです。残量で割らずに掛け算で配分を作ると、この端点でも計算できます。小数の計算では合計の末尾に丸め誤差が出ることがあります。
+
+勾配を使う場合、書くのは2つの割合に対する傾きです。例えば2番目の割合を増やすと、Bの水量は増えてCの水量は同じだけ減ります。この両方を計算に入れます。ソルバーが行うのは各変数の上下限に合わせた単位の換算です。`decode` の中の式を微分するのは利用者です。
+
+### 30.9 `objective(x)` の中で複数の状況を同じ条件で比べる
+
+**目的と問題設定**
+
+水やり装置の目盛りを0〜10の実数で選びます。水圧が低い日は目盛りの0.8倍、高い日は1.2倍の水がリットル単位で出ます。どちらの日も同じくらいあり、事前に設定できる目盛りは1つです。目標水量とのずれの二乗を、2通りの状況で平均します。
+
+目標が5 Lで目盛りが5なら、実際の水量は4 Lと6 Lです。ずれは −1 Lと1 Lなので、二乗の平均は1です。先に水量だけを平均すると5 Lになり、どちらの日にも生じているずれが見えなくなります。
+
+**関数の外に置くものと、中で計算するもの**
+
+水圧ごとの倍率 `rates` と目標水量 `target` は、1回の探索を通じて固定します。候補ごとの誤差の二乗和 `sum` は、関数に入るたびに0に戻します。
+
+保存名：`func08_scenarios.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+int main() {
+    BoxProblem problem;
+    problem.bounds = {{0.0, 10.0}};
+    BoxOptimizer solver(problem);
+
+    const array<double, 2> rates = {0.8, 1.2};
+    double target = 5.0;
+    auto objective = [&rates, &target](span<const double> x) {
+        double sum = 0.0;
+        for (double rate : rates) {
+            const double liters = rate * x[0];
+            const double error = liters - target;
+            sum += error * error;
+        }
+        return sum / static_cast<double>(rates.size());
+    };
+
+    // 最初は目盛り5を1回だけ採点する。
+    BoxBudget once{-1, 1, {}};
+    auto first = solver.solve(objective, once);
+    if (!first.has_value()) return 0;
+    cout << "old_cost = " << first.cost << '\n';
+
+    // 目標が変わった。前の目盛りを新しい条件で採点し直す。
+    target = 6.0;
+    auto fresh = solver.solve(objective, once, first.x);
+    if (!fresh.has_value()) return 0;
+    cout << "new_cost = " << fresh.cost << '\n';
+
+    // 目標6 Lのまま探索を続ける。
+    auto next = solver.resume(objective, BoxBudget{-1, 500, {}});
+    cout << "best_setting = " << next.x[0] << '\n';
+    cout << "best_cost = " << next.cost << '\n';
+}
+```
+
+**ソルバー内での使われ方と注意点**
+
+`[&rates, &target]` によって、関数は外側の2つの変数を参照します。どちらの状況も採点してから平均を1つ返すため、ソルバーの評価回数は1回です。状況を100個に増やせば、同じ1回でも中で100回分の計算を行います。
+
+目標を6 Lに変えると、目盛り5のままでもずれは −2 Lと0 Lになり、二乗の平均は2です。実行結果の `old_cost = 1` と `new_cost = 2` がこの違いです。`resume` でさらに調べると、目標6 Lに対して目盛りは約5.77、目的値は約1.38まで改善します。古い採点結果を引き継ぐと、新しい目標で試した候補を古い目標での1点と比べてしまいます。
+
+- **採点条件が変わったら**、新しい `solve` を呼びます。前回の設定値を初期値に使うときは、この例のように `first.x` を渡します。上下限や設定も変わったら、先に `reset` で入れ替えます。
+- **同じ条件で計算を追加するなら**、`resume` を使います。ソルバーは関数を保存しないので、同じ意味と同じ引数形式の関数を再度渡します。参照するデータは呼び出し中に有効な状態に保ちます。
+- **状況を乱数で作るなら**、探索前に生成して保存し、全候補で同じものを使います。ソルバーの `seed` は探索に使う乱数の設定です。目的関数内で発生させた乱数は別に管理します。
+
+### 30.10 `full_cost(x)` と `partial_cost(z)` で一部の変数だけを動かす
+
+**目的と問題設定**
+
+花壇が左から0番、1番、2番、3番と4つ並んでいます。水量は0〜10 Lの実数です。両端の配管は固定されているので、変えられるのは中央の2か所だけです。現在の水量を配列 `base` に、目標水量を配列 `target` に入れ、中央の2つの水量だけを配列 `z` に入れて探索します。
+
+| 花壇の番号 | 今の水量 | 目標水量 | 変更できるか | 探索用の配列 |
+|---|---:|---:|---|---|
+| 0 | 1 L | 2 L | 固定 | `base[0]` を使う |
+| 1 | 3 L | 5 L | 自由 | `z[0]` |
+| 2 | 4 L | 6 L | 自由 | `z[1]` |
+| 3 | 8 L | 9 L | 固定 | `base[3]` を使う |
+
+各花壇を目標に近づけたい一方で、隣同士の水量の差も小さくしたいとします。そこで、4か所の目標からのずれの二乗を足し、隣り合う3組の水量差の二乗をそれぞれ半分の重みで加えます。
+
+**まず `full_cost(x)` を書く**
+
+`x` は4か所全ての水量です。問題文どおりに計算する関数を先に書くと、後で計算を減らしたときに答え合わせができます。現在の水量 `{1, 3, 4, 8}` なら、目標からのずれの二乗和は10、隣同士の差による分は10.5、合計は20.5です。
+
+**次に `partial_cost(z)` で、変わる項を見分ける**
+
+`z` は中央の2か所の水量だけを持つ配列です。両端の水量は変わらないので、目標からのずれの二乗和 $1^2+1^2=2$ を先に計算します。一方、0番と1番の水量差は、0番が固定でも1番を動かすと変わります。片側だけが固定された組も含めて、隣り合う3組は全て毎回計算します。
+
+保存名：`func09_partial.cpp`
+
+```cpp
+#include "box_optimizer_v06.hpp"
+using namespace std;
+
+int main() {
+    const vector<double> base = {1.0, 3.0, 4.0, 8.0};
+    const vector<double> target = {2.0, 5.0, 6.0, 9.0};
+
+    // 元の4要素を使い、全項を数える。照合用に残す。
+    auto full_cost = [&](span<const double> x) {
+        double cost = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            const double error = x[i] - target[i];
+            cost += error * error;
+        }
+        for (int i = 0; i < 3; ++i) {
+            const double gap = x[i] - x[i + 1];
+            cost += 0.5 * gap * gap;
+        }
+        return cost;
+    };
+
+    // 両端の目標からのずれは全候補に共通する。
+    const double d0 = base[0] - target[0];
+    const double d3 = base[3] - target[3];
+    const double fixed_cost = d0 * d0 + d3 * d3;
+
+    auto partial_cost = [&](span<const double> z) {
+        const double a = z[0] - target[1];
+        const double b = z[1] - target[2];
+        const double left = base[0] - z[0];
+        const double middle = z[0] - z[1];
+        const double right = z[1] - base[3];
+        return fixed_cost + a * a + b * b
+             + 0.5 * (left * left + middle * middle + right * right);
+    };
+
+    // 初期点で2通りの計算結果を比べてから、中央だけを探索する。
+    vector<double> initial = {base[1], base[2]};
+    cout << full_cost(base) << ' ' << partial_cost(initial) << '\n';
+
+    BoxProblem problem;
+    problem.bounds = {{0.0, 10.0}, {0.0, 10.0}};
+    BoxBudget budget{-1, 2000, {}};
+    auto result = box_optimize(problem, partial_cost, budget, initial);
+    if (!result.has_value()) return 0;
+
+    // 全体の配列へ戻し、別の計算方法で最終結果も検算する。
+    auto output = base;
+    output[1] = result.x[0];
+    output[2] = result.x[1];
+    cout << "partial = " << result.cost << '\n';
+    cout << "full = " << full_cost(output) << '\n';
+}
+```
+
+**ソルバー内での使われ方と注意点**
+
+`box_optimize` に渡したのは `partial_cost` なので、探索中にソルバーが呼ぶのはこの関数だけです。`full_cost` は利用者が探索の前後に呼びます。実行すると最初の行は `20.5 20.5` で、最後の2行も `partial = 11.3667` と `full = 11.3667` になります。計算する順番が異なるので、検算では小数の丸め誤差を許して比べます。
+
+両端を含む4変数の問題を作り、両端の下限と上限を同じ値にする方法もあります。その場合、関数へ渡る配列の長さは4です。この例で長さが2になるのは、利用者が最初から2個分の上下限だけを登録したためです。
+
+大きな問題では、固定した項を一度だけ計算すると、候補ごとの作業を減らせます。実装時は、変更箇所同士を結ぶ中央の組を二重に足していないか、両端との関係を落としていないかを確認します。固定分を戻り値に残しておくと、`result.cost` や停止の目標値を元の採点と同じ尺度で扱えます。
+
+### 30.11 自分の関数を探索前に確かめる
+
+まず初期点と、そこから1変数だけ変えた点を用意します。自分で手計算できる小さな例を使い、目的関数を直接呼んでみます。期待と違ったときは、次の順で確認すると原因を切り分けられます。
+
+| 確認したいこと | 試し方 | 想定と違ったら見る場所 |
+|---|---|---|
+| 良い候補の値が小さいか | 目標どおりの点と、少し外した点を比べる | 符号、二乗の有無、重み、単位 |
+| 同じ点に同じ値を返すか | 候補A、候補B、再び候補Aの順で呼ぶ | 初期化していない合計値、呼ぶたびに進む乱数、前の候補の使い回し |
+| 端点でも計算できるか | 下限と上限を試し、結果が有限か確かめる | 0による割り算、対数の引数、添字の範囲 |
+| 勾配の式が合っているか | 空と非空の `gradient` で目的値を比較し、各変数の傾きを小さな差分で検算する | 代入漏れ、複数の変数に関係する項、符号、単位 |
+| ソルバーから何が渡るか | 初期値を指定し、評価上限1回で呼ぶ | `x` の長さと順序、`gradient_evaluations`、`has_value()` |
+| 採用する出力が本当に良いか | 保存した出力を、本来の採点関数で再計算する | 丸め方、配列の復元、代理目的との取り違え |
+
+候補の配列と勾配の書き込み先は、どちらも呼び出し中だけ使います。目的関数の実行中に、同じ `BoxOptimizer` に対して `solve`、`resume`、`reset` を呼ぶと、採点中の探索状態を上書きしてしまいます。探索の再開や条件の変更は、呼び出し元に結果が戻ってから行います。
+
 ## 付録A. APIと入力契約の一覧
 
 ここからは、読み終えた後に引くための一覧と、実装を理解するための説明です。新しい使い方を試す場合は、対応するStepへ戻れます。
@@ -2140,7 +2855,7 @@ F.5〜F.7をまとめると、良い候補の平均方向を作り、その方�
 
 ### J.1 同梱ファイル
 
-例集にはこのMarkdown、`box_optimizer_v06.hpp`、全25個の`step*.cpp`、検証用スクリプト、実行結果を収録しています。各コードは本文のC++ブロックをそのまま取り出したものです。
+例集にはこのMarkdown、`box_optimizer_v06.hpp`、Step 01〜25の `step*.cpp` と第30章の `func*.cpp`（計34本）、検証用スクリプト、実行結果を収録しています。各コードは本文のC++ブロックをそのまま取り出したものです。
 
 好きな例を`main.cpp`へコピーしても、ファイル名を指定してそのままコンパイルしても使えます。
 
@@ -2167,11 +2882,11 @@ g++ -std=c++20 -O2 submission.cpp -o submission
 ./submission
 ```
 
-各`step*.cpp`はそれぞれ`main`を持つので、複数例をそのまま連結しません。必要なパターンを理解した後、自分の`main`へ組み込みます。
+各 `step*.cpp` と `func*.cpp` はそれぞれ `main` を持つので、複数例をそのまま連結しません。必要なパターンを理解した後、自分の`main`へ組み込みます。
 
 ### J.3 このガイドの確認範囲
 
-GCC 13.3.0、C++20、O2、`-Wall -Wextra -Wshadow -Wconversion -Wno-expansion-to-defined`で全25例をコンパイルし、警告なしで実行しました。既知の最適点、再開時の回数、固定成分、勾配検算、変換後の制約、元の目的値との整合などを確認しています。Step 05では、未評価と評価済みの結果を`operator<<`で直接表示しています。
+Step 01〜25と第30章の計34例は、GCC 14.2.0、C++20、`-O2 -Wall -Wextra -Wshadow -Wconversion -Wno-expansion-to-defined` で警告なくコンパイルし、実行しました。既知の最適点、再開時の回数、固定成分、勾配検算、変換後の制約、元の目的値との整合などを確認しています。Step 05では、未評価と評価済みの結果を`operator<<`で直接表示しています。
 
 時間制限を使う例の評価回数や、小数点以下の末尾は環境で変わるため、固定の出力文字列を正解とはしていません。時間内に必ず目標へ届く、という品質保証を行うテストでもありません。
 
