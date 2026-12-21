@@ -1,6 +1,6 @@
 # lib
 
-Markdown ドキュメント一覧（65件）
+Markdown ドキュメント一覧（84件）
 
 **[solver\_catalog.md](./solver_catalog.md)**
 
@@ -112,5 +112,24 @@ Markdown ドキュメント一覧（65件）
 
 ## T
 
+- [to\_learn/bostan\_mori.md](./to_learn/bostan_mori.md)
+- [to\_learn/catalan\_numbers.md](./to_learn/catalan_numbers.md)
+- [to\_learn/complete\_graph\_edge\_coloring.md](./to_learn/complete_graph_edge_coloring.md)
+- [to\_learn/congruence\_basics.md](./to_learn/congruence_basics.md)
+- [to\_learn/cycle\_lemma.md](./to_learn/cycle_lemma.md)
+- [to\_learn/euclidean\_algorithm.md](./to_learn/euclidean_algorithm.md)
+- [to\_learn/heavy\_light\_decomposition\_hld.md](./to_learn/heavy_light_decomposition_hld.md)
+- [to\_learn/linear\_recurrent\_sequences\_kth\_term.md](./to_learn/linear_recurrent_sequences_kth_term.md)
+- [to\_learn/parking\_function.md](./to_learn/parking_function.md)
+- [to\_learn/persistent\_segment\_tree.md](./to_learn/persistent_segment_tree.md)
+- [to\_learn/power\_sum\_formula.md](./to_learn/power_sum_formula.md)
+- [to\_learn/prime\_related\_complexity.md](./to_learn/prime_related_complexity.md)
+- [to\_learn/random\_testing\_debugging.md](./to_learn/random_testing_debugging.md)
+- [to\_learn/README.md](./to_learn/README.md)
+- [to\_learn/sparse\_table.md](./to_learn/sparse_table.md)
+- [to\_learn/tournament\_graph.md](./to_learn/tournament_graph.md)
+- [to\_learn/tree\_difference.md](./to_learn/tree_difference.md)
+- [to\_learn/unvisited\_vertex\_graph\_game.md](./to_learn/unvisited_vertex_graph_game.md)
+- [to\_learn/wavelet\_matrix\_complete.md](./to_learn/wavelet_matrix_complete.md)
 - [tsp\_guide.md](./tsp_guide.md)
 - [tsp\_samples.md](./tsp_samples.md)
